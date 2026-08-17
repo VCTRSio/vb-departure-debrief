@@ -35,6 +35,8 @@ Every task's requirements implicitly include this section.
 
   **Measured in Task 2, not theoretical.** `pluginRunMigrations()` inside `beforeEach` takes `ACCESS EXCLUSIVE` on the tables for the life of the Pest transaction, so any read on the `pgsql_app` connection blocks forever — the run hard-hangs rather than failing. It is also redundant: `scripts/test-in-app.sh` already created the tables committed. **No test file in this plan calls `pluginRunMigrations()`.**
 
+- **Every test file must open with `require_once __DIR__.'/bootstrap.php';`** immediately after `declare(strict_types=1);`. Nothing auto-loads `tests/bootstrap.php` — it is what registers the `Vctrs\Plugins\VbDepartureDebrief\` PSR-4 autoloader and defines `pluginSrc()`, `pluginRunMigrations()`, `pluginBindTenant()`, `pluginZip()`, and `pluginInstallSignedAndBoot()`. Omit it and the file dies with `Call to undefined function pluginBindTenant()` or a missing-class error. (Task 2 hit this; it costs a wasted RED run per file.)
+
 - **Cross-connection test visibility.** Pest wraps each test in a transaction on the owner connection. A row seeded there is invisible to a separate `app_user`/`pgsql_app` session, which is its own connection. Any test that writes a row and then reads it back through `pgsql_app` must seed on a **committed** `pgsql_ddl` clone — the `vb-loaner-fleet` / `vb-oem-cert` house pattern — and clean up after itself.
 
 - **`PLUGIN_TEST_TENANT` is `11111111-1111-1111-1111-111111111111`** (host `tests/Pest.php:140`). Never use that literal as a "second tenant" in an isolation test — it silently turns a cross-tenant assertion into a same-tenant one that passes for the wrong reason. Use `22222222-2222-2222-2222-222222222222`.
@@ -394,6 +396,8 @@ class VbDepartureDebriefServiceProvider implements PluginModule
 
 declare(strict_types=1);
 
+require_once __DIR__.'/bootstrap.php';
+
 use Illuminate\Support\Facades\Route;
 use Vctrs\Plugins\VbDepartureDebrief\Http\Controllers\DebriefController;
 
@@ -566,6 +570,8 @@ git commit -m "feat: repo scaffold, signing tooling, and Pest/vitest harness"
 <?php
 
 declare(strict_types=1);
+
+require_once __DIR__.'/bootstrap.php';
 
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -985,6 +991,8 @@ Expected: PASS, all cases.
 
 declare(strict_types=1);
 
+require_once __DIR__.'/bootstrap.php';
+
 use Illuminate\Support\Facades\DB;
 use Vctrs\Plugins\VbDepartureDebrief\Models\Debrief;
 
@@ -1006,28 +1014,46 @@ it('never leaks a debrief across tenants on the app_user connection', function (
     $tenantB = '22222222-2222-2222-2222-222222222222';
 
     pluginBindTenant('00000000-0000-0000-0000-0000000000aa', $tenantA);
-    $debrief = Debrief::create([
-        'employee_id' => '22222222-2222-2222-2222-222222222222',
+
+    // MUST seed on a COMMITTED connection. Pest wraps each test in a
+    // transaction on the owner connection, and the pgsql_app session below is a
+    // SEPARATE connection that cannot see uncommitted rows — seeding on the
+    // default connection makes the "no leak" assertion vacuously true.
+    $debrief = Debrief::on('pgsql_ddl')->create([
+        'employee_id' => '33333333-3333-3333-3333-333333333333',
         'employee_name' => 'Tenant A Employee',
         'owner_user_id' => '00000000-0000-0000-0000-0000000000aa',
         'status' => Debrief::STATUS_DRAFT,
     ]);
     expect($debrief->tenant_id)->toBe($tenantA);
 
+    // Anti-false-pass: prove the seed really committed and WOULD be visible
+    // absent RLS. Without this, a silently-failed seed makes the isolation
+    // assertion below pass for free.
+    DB::connection('pgsql_ddl')->statement("SET app.bypass_rls = '1'");
+    expect(DB::connection('pgsql_ddl')->select(
+        'SELECT id FROM vb_departure_debrief_debriefs WHERE id = ?', [$debrief->id],
+    ))->toHaveCount(1);
+
     // Read back through the RLS role with tenant B's GUCs set.
     DB::connection('pgsql_app')->statement("SET app.tenant_type = 'rooftop'");
     DB::connection('pgsql_app')->statement("SET app.tenant_id = '{$tenantB}'");
 
     $rows = DB::connection('pgsql_app')
-        ->select('SELECT id FROM vb_departure_debrief_debriefs');
+        ->select('SELECT id FROM vb_departure_debrief_debriefs WHERE id = ?', [$debrief->id]);
 
     expect($rows)->toBeEmpty('tenant B must not see tenant A rows');
 
     // And the same connection DOES see its own tenant's rows.
     DB::connection('pgsql_app')->statement("SET app.tenant_id = '{$tenantA}'");
     $own = DB::connection('pgsql_app')
-        ->select('SELECT id FROM vb_departure_debrief_debriefs');
+        ->select('SELECT id FROM vb_departure_debrief_debriefs WHERE id = ?', [$debrief->id]);
     expect($own)->toHaveCount(1);
+
+    // Committed rows outlive the Pest transaction — clean up explicitly.
+    DB::connection('pgsql_ddl')->delete(
+        'DELETE FROM vb_departure_debrief_debriefs WHERE id = ?', [$debrief->id],
+    );
 });
 
 it('refuses a cross-tenant INSERT via the policy WITH CHECK clause', function () {
@@ -1094,6 +1120,8 @@ The single most important integration test in the repo. It proves an uploaded, s
 <?php
 
 declare(strict_types=1);
+
+require_once __DIR__.'/bootstrap.php';
 
 use App\Plugins\PluginManager;
 use Illuminate\Support\Facades\Schema;
@@ -1205,6 +1233,8 @@ Pure support classes with no HTTP surface. These are the four things every later
 <?php
 
 declare(strict_types=1);
+
+require_once __DIR__.'/bootstrap.php';
 
 use Vctrs\Plugins\VbDepartureDebrief\Support\QuestionBank;
 
@@ -1699,6 +1729,8 @@ git add -A && git commit -m "feat: question bank, relation vocab, settings reade
 <?php
 
 declare(strict_types=1);
+
+require_once __DIR__.'/bootstrap.php';
 
 use App\Events\FeedEventRequested;
 use App\Support\EntityReferenceService;
@@ -2207,6 +2239,17 @@ git add -A && git commit -m "feat: open a debrief with identity snapshot, seeded
   - `DebriefService::addQuestion(Debrief $d, string $category, string $text, string $source): DebriefResponse` — appends an ad-hoc or accepted-AI question at the end of `sort_order`.
   - `DebriefService::complete(Debrief $d, string $summaryMarkdown, string $summarySource, TenantContext $ctx): Debrief`.
 
+**First, close a naming trap the Task 2 review flagged.** `summary_source`'s only legal values are `ai_assisted` and `manual`, but `Debrief` has no constants for them — while `DebriefResponse::SOURCE_AI = 'ai'` exists for the *different* column `question_source`. An implementer reaching for the nearest available constant writes `'ai'` into `summary_source` and ships silently off-spec. Add to `src/Models/Debrief.php` before anything else in this task:
+
+```php
+    /** summary_source values. NOT DebriefResponse::SOURCE_* — that is question_source. */
+    public const SUMMARY_SOURCE_AI_ASSISTED = 'ai_assisted';
+
+    public const SUMMARY_SOURCE_MANUAL = 'manual';
+```
+
+and use them in `complete()`'s allowlist and in this task's tests instead of bare strings.
+
 - [ ] **Step 1: Write the failing responses test**
 
 `tests/ResponsesTest.php`:
@@ -2215,6 +2258,8 @@ git add -A && git commit -m "feat: open a debrief with identity snapshot, seeded
 <?php
 
 declare(strict_types=1);
+
+require_once __DIR__.'/bootstrap.php';
 
 use App\Events\FeedEventRequested;
 use Illuminate\Support\Facades\Event;
@@ -2565,6 +2610,8 @@ Ships the artifact HR circulates. No Vault, no ObjectStore — that fork was def
 
 declare(strict_types=1);
 
+require_once __DIR__.'/bootstrap.php';
+
 use Vctrs\Plugins\StaffHub\StaffDirectory;
 use Vctrs\Plugins\VbDepartureDebrief\Models\DebriefResponse;
 use Vctrs\Plugins\VbDepartureDebrief\Services\DebriefExporter;
@@ -2871,6 +2918,8 @@ git add -A && git commit -m "feat: server-rendered markdown and json debrief exp
 <?php
 
 declare(strict_types=1);
+
+require_once __DIR__.'/bootstrap.php';
 
 use App\Events\FeedEventRequested;
 use App\Events\TaskRequested;
@@ -3249,6 +3298,8 @@ Three consequences that are easy to get wrong:
 
 declare(strict_types=1);
 
+require_once __DIR__.'/bootstrap.php';
+
 use App\Events\TaskRequested;
 use Illuminate\Support\Facades\Event;
 use Vctrs\Plugins\StaffHub\StaffDirectory;
@@ -3560,6 +3611,8 @@ same set — that test is what keeps the two halves from drifting apart again.
 <?php
 
 declare(strict_types=1);
+
+require_once __DIR__.'/bootstrap.php';
 
 use App\Plugins\PluginManifest;
 use Vctrs\Plugins\StaffHub\StaffDirectory;
