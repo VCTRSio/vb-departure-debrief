@@ -2,9 +2,13 @@
 
 declare(strict_types=1);
 
+use App\Support\ApiResponse;
 use Illuminate\Support\Facades\Route;
 use Vctrs\Plugins\VbDepartureDebrief\Http\Controllers\DebriefController;
+use Vctrs\Plugins\VbDepartureDebrief\Http\Controllers\ResponseController;
 use Vctrs\Plugins\VbDepartureDebrief\Http\Controllers\StaffPickerController;
+use Vctrs\Plugins\VbDepartureDebrief\Support\DebriefSettings;
+use Vctrs\Plugins\VbDepartureDebrief\Support\QuestionBank;
 
 /**
  * `id` is a Postgres `uuid` column, so the route constraint must be the full
@@ -51,4 +55,30 @@ Route::middleware(['web', 'session-api'])
         Route::get('/staff/assignable', [StaffPickerController::class, 'index'])
             ->middleware('can:vb-departure-debrief.debriefs.manage.rooftop')
             ->name('staff.assignable');
+
+        Route::put('/debriefs/{id}/responses/{responseId}', [ResponseController::class, 'update'])
+            ->middleware('can:vb-departure-debrief.debriefs.manage.rooftop')
+            ->where(['id' => $uuidPattern, 'responseId' => $uuidPattern])
+            ->name('responses.update');
+
+        Route::post('/debriefs/{id}/responses', [ResponseController::class, 'store'])
+            ->middleware('can:vb-departure-debrief.debriefs.manage.rooftop')
+            ->where('id', $uuidPattern)
+            ->name('responses.store');
+
+        Route::post('/debriefs/{id}/complete', [ResponseController::class, 'complete'])
+            ->middleware('can:vb-departure-debrief.debriefs.manage.rooftop')
+            ->where('id', $uuidPattern)
+            ->name('debriefs.complete');
+
+        Route::get('/question-bank', function () {
+            return ApiResponse::success([
+                'categories' => QuestionBank::categories(),
+                'questions' => QuestionBank::questions(
+                    DebriefSettings::includeCandidFeedback(),
+                ),
+            ]);
+        })
+            ->middleware('can:vb-departure-debrief.debriefs.manage.rooftop')
+            ->name('question-bank');
     });

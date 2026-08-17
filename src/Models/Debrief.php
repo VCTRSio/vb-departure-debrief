@@ -43,6 +43,11 @@ class Debrief extends PluginModel implements AdminManageableModel
 
     public const URGENCY_URGENT = 'urgent';
 
+    /** summary_source values. NOT DebriefResponse::SOURCE_* — that is question_source. */
+    public const SUMMARY_SOURCE_AI_ASSISTED = 'ai_assisted';
+
+    public const SUMMARY_SOURCE_MANUAL = 'manual';
+
     /** @var array<int, string> */
     public const SAFE_FIELDS = [
         'id', 'tenant_type', 'tenant_id', 'employee_id',

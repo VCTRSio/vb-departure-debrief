@@ -142,6 +142,87 @@ class DebriefService
         return $debrief;
     }
 
+    /**
+     * Save an answer. The first non-blank answer promotes the debrief out of
+     * draft — a whitespace-only string is not an answer and must not promote.
+     */
+    public function answer(DebriefResponse $response, ?string $answer, TenantContext $ctx): DebriefResponse
+    {
+        $trimmed = $answer === null ? '' : trim($answer);
+        $hasContent = $trimmed !== '';
+
+        $response->answer_text = $hasContent ? $answer : null;
+        $response->answered_at = $hasContent ? now() : null;
+        $response->answered_by_user_id = $hasContent ? $ctx->userId() : null;
+        $response->save();
+
+        if ($hasContent) {
+            $debrief = Debrief::find($response->debrief_id);
+            if ($debrief !== null && $debrief->status === Debrief::STATUS_DRAFT) {
+                $debrief->status = Debrief::STATUS_IN_PROGRESS;
+                $debrief->save();
+            }
+        }
+
+        return $response->refresh();
+    }
+
+    /**
+     * Append an ad-hoc or accepted-AI question. question_key stays null —
+     * only bank questions carry a stable key.
+     */
+    public function addQuestion(Debrief $debrief, string $category, string $text, string $source): DebriefResponse
+    {
+        $next = (int) DebriefResponse::query()
+            ->where('debrief_id', $debrief->id)
+            ->max('sort_order');
+
+        $count = DebriefResponse::query()->where('debrief_id', $debrief->id)->count();
+
+        return DebriefResponse::create([
+            'debrief_id' => $debrief->id,
+            'category' => $category,
+            'question_key' => null,
+            'question_text' => $text,
+            'question_source' => $source,
+            'sort_order' => $count === 0 ? 0 : $next + 1,
+        ]);
+    }
+
+    /**
+     * Finalise. The summary is always HR-approved text — an AI draft only
+     * reaches here after a human has edited and accepted it, which is what
+     * summary_source records.
+     *
+     * @throws DebriefNotOpenException when the debrief has already reached a
+     *                                 terminal status
+     */
+    public function complete(Debrief $debrief, string $summaryMarkdown, string $summarySource, TenantContext $ctx): Debrief
+    {
+        if (! $debrief->isOpen()) {
+            // Narrow domain exception, NOT a bare RuntimeException. QueryException
+            // extends PDOException extends RuntimeException, so a controller
+            // catching RuntimeException would answer a DB fault with a 422
+            // carrying raw SQL. Mirrors EmployeeNotResolvableException (Task 5).
+            throw new DebriefNotOpenException('Only an open debrief can be completed.');
+        }
+
+        $allowed = [Debrief::SUMMARY_SOURCE_AI_ASSISTED, Debrief::SUMMARY_SOURCE_MANUAL];
+
+        $debrief->status = Debrief::STATUS_COMPLETED;
+        $debrief->completed_at = now();
+        $debrief->summary_markdown = $summaryMarkdown;
+        $debrief->summary_source = in_array($summarySource, $allowed, true)
+            ? $summarySource
+            : Debrief::SUMMARY_SOURCE_MANUAL;
+        $debrief->save();
+
+        $this->emit($ctx, $debrief, 'departure_debrief.completed',
+            "The departure debrief for {$debrief->employee_name} was completed.");
+
+        return $debrief->refresh();
+    }
+
     /** Seed one response row per bank question, preserving presentation order. */
     public function seedResponses(Debrief $debrief): void
     {
