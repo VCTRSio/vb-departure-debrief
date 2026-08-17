@@ -3496,9 +3496,37 @@ git add -A && git commit -m "feat: daily per-tenant chase sweep with race-safe r
 ## Task 10: Widgets and HTTP gate coverage
 
 **Files:**
+- Modify: `manifest.json` and `plugin.spec.json` (**add** the `widgets` block — see below)
 - Modify: `src/VbDepartureDebriefServiceProvider.php` (`widgets()`)
 - Test: `tests/WidgetsTest.php`, `tests/HttpEndpointsTest.php`
 - Modify: `tests/SignedInstallBootTest.php` (add the widget assertion)
+
+**Owner decision, post-Task-1 review:** the `widgets` block was deliberately removed
+from `manifest.json` and `plugin.spec.json` in Task 1, because declaring cards whose
+resolvers return `[]` means "the card renders, then 404s". **This task adds both halves
+together.** Re-add to `manifest.json`:
+
+```json
+  "widgets": [
+    { "key": "vb-departure-debrief.openDebriefs", "title": "Open departure debriefs", "permission": "vb-departure-debrief.debriefs.read.rooftop" },
+    { "key": "vb-departure-debrief.overdueDebriefs", "title": "Overdue departure debriefs", "permission": "vb-departure-debrief.debriefs.read.rooftop" },
+    { "key": "vb-departure-debrief.recentCompletions", "title": "Recently completed debriefs", "permission": "vb-departure-debrief.debriefs.read.rooftop" }
+  ],
+```
+
+and the matching **unprefixed-key** form to `plugin.spec.json` (the generator prepends
+`<slug>.`):
+
+```json
+  "widgets": [
+    { "key": "openDebriefs", "title": "Open departure debriefs", "type": "metric", "permission": "vb-departure-debrief.debriefs.read.rooftop" },
+    { "key": "overdueDebriefs", "title": "Overdue departure debriefs", "type": "metric", "permission": "vb-departure-debrief.debriefs.read.rooftop" },
+    { "key": "recentCompletions", "title": "Recently completed debriefs", "type": "list", "permission": "vb-departure-debrief.debriefs.read.rooftop" }
+  ],
+```
+
+`tests/WidgetsTest.php`'s first case asserts manifest keys and resolver keys are the
+same set — that test is what keeps the two halves from drifting apart again.
 
 **Interfaces:**
 - Consumes: `Debrief` (Task 2), the provider (Task 1).
