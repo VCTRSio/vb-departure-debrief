@@ -21,8 +21,43 @@ namespace Vctrs\Plugins\VbDepartureDebrief\Tests\Support;
  */
 class FakeStaffDirectory
 {
+    /**
+     * Mirrors Vctrs\Plugins\StaffHub\Models\StaffHubEmployee::SAFE_FIELDS
+     * (vctrbase-php/plugins/staff-hub/src/Models/StaffHubEmployee.php). The real
+     * seam PROJECTS this list — a caller can never see a column outside it. Keep
+     * this copy in sync with that const; if core adds a field, add it here too.
+     *
+     * Deliberately absent (and load-bearing for this plugin's design):
+     * hire_date, termination_date, probation_ends_at, work_phone, personal_phone,
+     * personal_email, hr_notes, user_id. Tenure and last-day are HR-entered on our
+     * own record precisely BECAUSE the seam cannot supply them — a fake that leaked
+     * hire_date would let an implementation derive tenure from a source production
+     * returns null for, and watch the test go green.
+     *
+     * @var list<string>
+     */
+    private const SAFE_FIELDS = [
+        'id', 'tenant_type', 'tenant_id', 'employee_number', 'display_name', 'title',
+        'department_id', 'department_name', 'employment_type', 'status',
+        'profile_photo_url', 'is_active', 'created_at', 'updated_at', 'edited_at', 'edited_by_id',
+    ];
+
     /** @param array<int, array<string, mixed>> $employees */
     public function __construct(private array $employees = []) {}
+
+    /**
+     * Project a seeded row down to $fields, exactly as the real seam's
+     * ->only(...) does. Keys the seed did not supply stay absent (the real query
+     * selects only these columns, so no caller can distinguish).
+     *
+     * @param  array<string, mixed>  $row
+     * @param  list<string>  $fields
+     * @return array<string, mixed>
+     */
+    private static function project(array $row, array $fields): array
+    {
+        return array_intersect_key($row, array_flip($fields));
+    }
 
     /** @return array<int, array<string, mixed>> */
     public function listAssignable(
@@ -44,15 +79,10 @@ class FakeStaffDirectory
             );
         }
 
-        // Mirrors the real seam: listAssignable() projects StaffHubEmployee::SAFE_FIELDS,
-        // which carries NEITHER work_email NOR personal_email. There is no
-        // $includePii on this method — PII is only ever reachable via lookup().
+        // Mirrors the real seam: listAssignable() projects StaffHubEmployee::SAFE_FIELDS
+        // and takes NO $includePii — work_email is only ever reachable via lookup().
         return array_map(
-            function (array $e): array {
-                unset($e['work_email'], $e['personal_email']);
-
-                return $e;
-            },
+            fn (array $e): array => self::project($e, self::SAFE_FIELDS),
             array_slice(array_values($rows), 0, $limit),
         );
     }
@@ -74,13 +104,13 @@ class FakeStaffDirectory
                 return null;
             }
 
-            $out = $e;
-            if (! $includePii) {
-                unset($out['work_email']);
-            }
-            unset($out['personal_email']);
-
-            return $out;
+            // Mirrors the real seam's StaffDirectory::fields($includePii):
+            // SAFE_FIELDS, plus work_email — and ONLY work_email — when the caller
+            // has asserted the PII permission. personal_email is never exposed.
+            return self::project(
+                $e,
+                $includePii ? [...self::SAFE_FIELDS, 'work_email'] : self::SAFE_FIELDS,
+            );
         }
 
         return null;
