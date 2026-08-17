@@ -1134,7 +1134,7 @@ use Illuminate\Support\Facades\Schema;
  * web request, and a session-authed route answers 200 with the envelope.
  */
 it('installs signed, boots, and serves a session-authed route', function () {
-    $ctx = pluginBindTenant(pluginTestUser());
+    $ctx = pluginBindTenant(pluginTestUser()->id);
     pluginInstallSignedAndBoot($ctx);
 
     $install = \App\Models\PluginInstall::query()
@@ -1769,7 +1769,7 @@ beforeEach(function () {
 });
 
 it('snapshots the employee identity at open time', function () {
-    $ctx = pluginBindTenant(pluginTestUser());
+    $ctx = pluginBindTenant(pluginTestUser()->id);
 
     $debrief = app(DebriefService::class)->open([
         'employeeId' => EMP_ID,
@@ -1790,7 +1790,7 @@ it('snapshots the employee identity at open time', function () {
 });
 
 it('keeps the snapshot readable after the employee is terminated', function () {
-    $ctx = pluginBindTenant(pluginTestUser());
+    $ctx = pluginBindTenant(pluginTestUser()->id);
     $debrief = app(DebriefService::class)->open([
         'employeeId' => EMP_ID,
         'lastDay' => now()->addDays(10)->toDateString(),
@@ -1809,7 +1809,7 @@ it('keeps the snapshot readable after the employee is terminated', function () {
 });
 
 it('seeds one response per bank question, in order', function () {
-    $ctx = pluginBindTenant(pluginTestUser());
+    $ctx = pluginBindTenant(pluginTestUser()->id);
     $debrief = app(DebriefService::class)->open([
         'employeeId' => EMP_ID,
         'lastDay' => now()->addDays(10)->toDateString(),
@@ -1828,7 +1828,7 @@ it('seeds one response per bank question, in order', function () {
 
 it('links the debrief to the staff employee and emits an opened event', function () {
     Event::fake([FeedEventRequested::class]);
-    $ctx = pluginBindTenant(pluginTestUser());
+    $ctx = pluginBindTenant(pluginTestUser()->id);
 
     $debrief = app(DebriefService::class)->open([
         'employeeId' => EMP_ID,
@@ -1853,12 +1853,12 @@ it('links the debrief to the staff employee and emits an opened event', function
 });
 
 it('refuses to open a debrief for an employee the seam cannot resolve', function () {
-    $ctx = pluginBindTenant(pluginTestUser());
+    $ctx = pluginBindTenant(pluginTestUser()->id);
 
     expect(fn () => app(DebriefService::class)->open([
         'employeeId' => '99999999-9999-9999-9999-999999999999',
         'lastDay' => now()->addDays(10)->toDateString(),
-    ], $ctx))->toThrow(\RuntimeException::class);
+    ], $ctx))->toThrow(EmployeeNotResolvableException::class);
 });
 ```
 
@@ -1926,7 +1926,12 @@ class DebriefService
         );
 
         if ($employee === null) {
-            throw new RuntimeException(
+            // Narrow domain exception, NOT bare RuntimeException: QueryException
+            // extends PDOException extends RuntimeException, so a controller
+            // catching RuntimeException would answer a DB fault with a 422
+            // carrying raw SQL. Lives in
+            // src/Exceptions/EmployeeNotResolvableException.php.
+            throw new EmployeeNotResolvableException(
                 'That employee is not resolvable as an active staff record. A departure debrief must be opened before the employee is terminated.',
             );
         }
@@ -2161,7 +2166,7 @@ class DebriefController
 
         try {
             $debrief = $this->service->open($validated, app(TenantContext::class));
-        } catch (RuntimeException $e) {
+        } catch (EmployeeNotResolvableException $e) {
             return ApiResponse::error($e->getMessage(), 422);
         }
 
@@ -2238,7 +2243,8 @@ git add -A && git commit -m "feat: open a debrief with identity snapshot, seeded
 - Test: `tests/ResponsesTest.php`
 
 **Interfaces:**
-- Consumes: `DebriefService` (Task 5), `Debrief`/`DebriefResponse` (Task 2).
+- Consumes: `DebriefService` (Task 5), `Debrief`/`DebriefResponse` (Task 2), and the exception namespace Task 5 established for `EmployeeNotResolvableException`.
+- **Add `DebriefNotOpenException extends RuntimeException`** alongside Task 5's `EmployeeNotResolvableException`, in the same namespace/directory Task 5 chose. Never catch bare `RuntimeException` in a controller.
 - Produces:
   - `DebriefService::answer(DebriefResponse $r, ?string $answer, TenantContext $ctx): DebriefResponse` — saves the answer and promotes `draft → in_progress` on the first non-empty one.
   - `DebriefService::addQuestion(Debrief $d, string $category, string $text, string $source): DebriefResponse` — appends an ad-hoc or accepted-AI question at the end of `sort_order`.
@@ -2281,7 +2287,7 @@ const RESP_EMP_ID = '55555555-5555-5555-5555-555555555555';
 
 function openTestDebrief(): array
 {
-    $ctx = pluginBindTenant(pluginTestUser());
+    $ctx = pluginBindTenant(pluginTestUser()->id);
     $debrief = app(DebriefService::class)->open([
         'employeeId' => RESP_EMP_ID,
         'lastDay' => now()->addDays(7)->toDateString(),
@@ -2433,7 +2439,11 @@ Append to `src/Services/DebriefService.php`:
     public function complete(Debrief $debrief, string $summaryMarkdown, string $summarySource, TenantContext $ctx): Debrief
     {
         if (! $debrief->isOpen()) {
-            throw new RuntimeException('Only an open debrief can be completed.');
+            // Narrow domain exception, NOT a bare RuntimeException. QueryException
+            // extends PDOException extends RuntimeException, so a controller
+            // catching RuntimeException would answer a DB fault with a 422
+            // carrying raw SQL. Mirrors EmployeeNotResolvableException (Task 5).
+            throw new DebriefNotOpenException('Only an open debrief can be completed.');
         }
 
         $debrief->status = Debrief::STATUS_COMPLETED;
@@ -2545,7 +2555,7 @@ class ResponseController
                 $validated['summarySource'],
                 app(TenantContext::class),
             );
-        } catch (RuntimeException $e) {
+        } catch (DebriefNotOpenException $e) {
             return ApiResponse::error($e->getMessage(), 422);
         }
 
@@ -2645,7 +2655,7 @@ beforeEach(function () {
 });
 
 it('renders markdown carrying the snapshot, answers, and summary', function () {
-    $ctx = pluginBindTenant(pluginTestUser());
+    $ctx = pluginBindTenant(pluginTestUser()->id);
     $debrief = app(DebriefService::class)->open([
         'employeeId' => EXPORT_EMP_ID,
         'lastDay' => '2026-09-01',
@@ -2671,7 +2681,7 @@ it('renders markdown carrying the snapshot, answers, and summary', function () {
 });
 
 it('renders json with the same content', function () {
-    $ctx = pluginBindTenant(pluginTestUser());
+    $ctx = pluginBindTenant(pluginTestUser()->id);
     $debrief = app(DebriefService::class)->open([
         'employeeId' => EXPORT_EMP_ID,
         'lastDay' => '2026-09-01',
@@ -2685,7 +2695,7 @@ it('renders json with the same content', function () {
 });
 
 it('builds a safe filename from the employee name', function () {
-    $ctx = pluginBindTenant(pluginTestUser());
+    $ctx = pluginBindTenant(pluginTestUser()->id);
     $debrief = app(DebriefService::class)->open([
         'employeeId' => EXPORT_EMP_ID,
         'lastDay' => '2026-09-01',
@@ -2975,7 +2985,7 @@ beforeEach(function () {
 });
 
 it('flips an open debrief to urgent and fires a high-priority task', function () {
-    $ctx = pluginBindTenant(pluginTestUser());
+    $ctx = pluginBindTenant(pluginTestUser()->id);
     $debrief = app(DebriefService::class)->open([
         'employeeId' => TERM_EMP_ID,
         'lastDay' => now()->addDays(3)->toDateString(),
@@ -2995,7 +3005,7 @@ it('flips an open debrief to urgent and fires a high-priority task', function ()
 });
 
 it('never creates a debrief for an employee with none', function () {
-    $ctx = pluginBindTenant(pluginTestUser());
+    $ctx = pluginBindTenant(pluginTestUser()->id);
 
     Event::fake([TaskRequested::class]);
     app(StaffHubEventListener::class)->handle(terminatedEvent($ctx->activeTenantId(), TERM_EMP_ID));
@@ -3005,7 +3015,7 @@ it('never creates a debrief for an employee with none', function () {
 });
 
 it('escalates exactly once even if the event is redelivered', function () {
-    $ctx = pluginBindTenant(pluginTestUser());
+    $ctx = pluginBindTenant(pluginTestUser()->id);
     app(DebriefService::class)->open([
         'employeeId' => TERM_EMP_ID,
         'lastDay' => now()->addDays(3)->toDateString(),
@@ -3021,7 +3031,7 @@ it('escalates exactly once even if the event is redelivered', function () {
 });
 
 it('ignores an already-completed debrief', function () {
-    $ctx = pluginBindTenant(pluginTestUser());
+    $ctx = pluginBindTenant(pluginTestUser()->id);
     $debrief = app(DebriefService::class)->open([
         'employeeId' => TERM_EMP_ID,
         'lastDay' => now()->addDays(3)->toDateString(),
@@ -3036,7 +3046,7 @@ it('ignores an already-completed debrief', function () {
 });
 
 it('ignores events from other plugins and other event types', function () {
-    $ctx = pluginBindTenant(pluginTestUser());
+    $ctx = pluginBindTenant(pluginTestUser()->id);
     app(DebriefService::class)->open([
         'employeeId' => TERM_EMP_ID,
         'lastDay' => now()->addDays(3)->toDateString(),
@@ -3349,7 +3359,7 @@ beforeEach(function () {
 });
 
 it('fires a chase task once the 14-day threshold is crossed', function () {
-    $ctx = pluginBindTenant(pluginTestUser());
+    $ctx = pluginBindTenant(pluginTestUser()->id);
     $debrief = openDebriefDueIn(14, $ctx);
 
     Event::fake([TaskRequested::class]);
@@ -3362,7 +3372,7 @@ it('fires a chase task once the 14-day threshold is crossed', function () {
 });
 
 it('is idempotent across repeated runs on the same day', function () {
-    $ctx = pluginBindTenant(pluginTestUser());
+    $ctx = pluginBindTenant(pluginTestUser()->id);
     openDebriefDueIn(14, $ctx);
 
     Event::fake([TaskRequested::class]);
@@ -3375,7 +3385,7 @@ it('is idempotent across repeated runs on the same day', function () {
 });
 
 it('fires every threshold already crossed, each exactly once', function () {
-    $ctx = pluginBindTenant(pluginTestUser());
+    $ctx = pluginBindTenant(pluginTestUser()->id);
     // Due tomorrow: 14, 7 and 1 have all been crossed.
     openDebriefDueIn(1, $ctx);
 
@@ -3388,7 +3398,7 @@ it('fires every threshold already crossed, each exactly once', function () {
 });
 
 it('marks the innermost threshold high priority', function () {
-    $ctx = pluginBindTenant(pluginTestUser());
+    $ctx = pluginBindTenant(pluginTestUser()->id);
     openDebriefDueIn(1, $ctx);
 
     Event::fake([TaskRequested::class]);
@@ -3398,7 +3408,7 @@ it('marks the innermost threshold high priority', function () {
 });
 
 it('ignores completed, cancelled, and null-last_day debriefs', function () {
-    $ctx = pluginBindTenant(pluginTestUser());
+    $ctx = pluginBindTenant(pluginTestUser()->id);
 
     $completed = openDebriefDueIn(1, $ctx);
     app(DebriefService::class)->complete($completed, 'done', 'manual', $ctx);
@@ -3417,7 +3427,7 @@ it('ignores completed, cancelled, and null-last_day debriefs', function () {
 });
 
 it('does nothing at all when chasing is disabled', function () {
-    $ctx = pluginBindTenant(pluginTestUser());
+    $ctx = pluginBindTenant(pluginTestUser()->id);
     openDebriefDueIn(1, $ctx);
 
     config()->set('plugin-settings.vb-departure-debrief.chaseEnabled', false);
@@ -3677,7 +3687,7 @@ it('declares exactly the widget keys the manifest declares', function () {
 });
 
 it('counts open debriefs', function () {
-    $ctx = pluginBindTenant(pluginTestUser());
+    $ctx = pluginBindTenant(pluginTestUser()->id);
     app(DebriefService::class)->open(['employeeId' => WIDGET_EMP_ID, 'lastDay' => now()->addDays(5)->toDateString()], $ctx);
     $done = app(DebriefService::class)->open(['employeeId' => WIDGET_EMP_ID, 'lastDay' => now()->addDays(5)->toDateString()], $ctx);
     app(DebriefService::class)->complete($done, 'done', 'manual', $ctx);
@@ -3691,7 +3701,7 @@ it('counts open debriefs', function () {
 });
 
 it('counts only debriefs whose last day has passed as overdue', function () {
-    $ctx = pluginBindTenant(pluginTestUser());
+    $ctx = pluginBindTenant(pluginTestUser()->id);
     app(DebriefService::class)->open(['employeeId' => WIDGET_EMP_ID, 'lastDay' => now()->subDays(2)->toDateString()], $ctx);
     app(DebriefService::class)->open(['employeeId' => WIDGET_EMP_ID, 'lastDay' => now()->addDays(9)->toDateString()], $ctx);
 
@@ -3700,7 +3710,7 @@ it('counts only debriefs whose last day has passed as overdue', function () {
 });
 
 it('lists recent completions newest first', function () {
-    $ctx = pluginBindTenant(pluginTestUser());
+    $ctx = pluginBindTenant(pluginTestUser()->id);
     $a = app(DebriefService::class)->open(['employeeId' => WIDGET_EMP_ID, 'lastDay' => now()->toDateString()], $ctx);
     app(DebriefService::class)->complete($a, 'done', 'manual', $ctx);
 
