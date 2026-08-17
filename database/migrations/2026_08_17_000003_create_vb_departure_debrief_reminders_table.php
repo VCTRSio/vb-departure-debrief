@@ -1,0 +1,79 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+/**
+ * Idempotency ledger for the chase sweep: one row per (debrief, threshold).
+ *
+ * The unique index IS the guard — the sweep inserts first and treats a unique
+ * violation as "already fired", which is race-safe under concurrent workers
+ * (unlike a read-then-write check). threshold_days = -1 is the reserved
+ * sentinel for the terminated-event escalation.
+ *
+ * The applyRls()/down() block below is intentionally duplicated verbatim from
+ * the debriefs migration (differing only in self::T). It is NOT factored into a
+ * shared helper: scripts/test-in-app.sh runs these files individually via
+ * `artisan migrate --path`, where a class under database/ has no autoloader.
+ * Every shipped VCTRbase plugin carries the same duplication.
+ */
+return new class extends Migration
+{
+    private const T = 'vb_departure_debrief_reminders';
+
+    public function up(): void
+    {
+        if (! Schema::hasTable(self::T)) {
+            Schema::create(self::T, function (Blueprint $t) {
+                $t->uuid('id')->primary()->default(DB::raw('gen_random_uuid()'));
+                $t->string('tenant_type');
+                $t->uuid('tenant_id');
+                $t->uuid('debrief_id');
+                $t->integer('threshold_days');
+                $t->timestampTz('fired_at');
+                $t->timestamps();
+
+                $t->index(['tenant_type', 'tenant_id'], 'vb_dd_reminders_tenant_idx');
+                $t->unique(
+                    ['tenant_type', 'tenant_id', 'debrief_id', 'threshold_days'],
+                    'vb_dd_reminders_once_per_threshold',
+                );
+            });
+        }
+
+        $this->applyRls();
+    }
+
+    private function applyRls(): void
+    {
+        $t = self::T;
+        $predicate = <<<'SQL'
+            current_setting('app.bypass_rls', true) = '1'
+            OR ( (tenant_type)::text = current_setting('app.tenant_type', true)
+                 AND (tenant_id)::text = NULLIF(current_setting('app.tenant_id', true), '') )
+        SQL;
+
+        DB::unprepared("ALTER TABLE public.{$t} ENABLE ROW LEVEL SECURITY;");
+        DB::unprepared("DROP POLICY IF EXISTS {$t}_tenant_isolation ON public.{$t};");
+        DB::unprepared("CREATE POLICY {$t}_tenant_isolation ON public.{$t} USING ({$predicate}) WITH CHECK ({$predicate});");
+        DB::unprepared("ALTER TABLE public.{$t} FORCE ROW LEVEL SECURITY;");
+        DB::unprepared(<<<SQL
+            DO \$\$ BEGIN
+              IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_user') THEN
+                EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON public.{$t} TO app_user';
+                EXECUTE 'GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO app_user';
+              END IF;
+            END \$\$;
+        SQL);
+    }
+
+    public function down(): void
+    {
+        $t = self::T;
+        DB::unprepared("ALTER TABLE public.{$t} NO FORCE ROW LEVEL SECURITY;");
+        DB::unprepared("DROP POLICY IF EXISTS {$t}_tenant_isolation ON public.{$t};");
+        Schema::dropIfExists(self::T);
+    }
+};
