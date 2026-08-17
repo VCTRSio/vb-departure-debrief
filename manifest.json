@@ -52,11 +52,6 @@
       "icon": "doorOpen"
     }
   ],
-  "widgets": [
-    { "key": "vb-departure-debrief.openDebriefs", "title": "Open departure debriefs", "permission": "vb-departure-debrief.debriefs.read.rooftop" },
-    { "key": "vb-departure-debrief.overdueDebriefs", "title": "Overdue departure debriefs", "permission": "vb-departure-debrief.debriefs.read.rooftop" },
-    { "key": "vb-departure-debrief.recentCompletions", "title": "Recently completed debriefs", "permission": "vb-departure-debrief.debriefs.read.rooftop" }
-  ],
   "settings": {
     "permission": "vb-departure-debrief.admin.manage.rooftop",
     "admin": [

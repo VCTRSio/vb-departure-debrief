@@ -126,26 +126,6 @@
       }
     ]
   },
-  "widgets": [
-    {
-      "key": "openDebriefs",
-      "title": "Open departure debriefs",
-      "type": "metric",
-      "permission": "vb-departure-debrief.debriefs.read.rooftop"
-    },
-    {
-      "key": "overdueDebriefs",
-      "title": "Overdue departure debriefs",
-      "type": "metric",
-      "permission": "vb-departure-debrief.debriefs.read.rooftop"
-    },
-    {
-      "key": "recentCompletions",
-      "title": "Recently completed debriefs",
-      "type": "list",
-      "permission": "vb-departure-debrief.debriefs.read.rooftop"
-    }
-  ],
   "api": {
     "resources": [
       "debriefs"
