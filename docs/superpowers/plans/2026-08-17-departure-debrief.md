@@ -3440,8 +3440,18 @@ it('does nothing at all when chasing is disabled', function () {
     $ctx = pluginBindTenant(pluginTestUser()->id);
     openDebriefDueIn(1, $ctx);
 
-    config()->set('plugin-settings.vb-departure-debrief.chaseEnabled', false);
-    app()->instance('vb-departure-debrief.settings', ['chaseEnabled' => false]);
+    // Bind a container-level PluginSettings double. In a job/unit test no install
+    // registered this plugin's manifest with the PluginManager singleton, so
+    // resolve() returns bare manifest defaults and a config()/PluginNamespace
+    // override would never be read back. Overriding resolve() directly is the
+    // real seam DebriefSettings reads. (Solved in Task 9.)
+    app()->instance(PluginSettings::class, new class extends PluginSettings
+    {
+        public function resolve(string $slug): array
+        {
+            return ['chaseEnabled' => false];
+        }
+    });
 
     Event::fake([TaskRequested::class]);
     (new ChaseOpenDebriefsJob($ctx->activeTenantType(), $ctx->activeTenantId()))->handle();
@@ -3449,10 +3459,10 @@ it('does nothing at all when chasing is disabled', function () {
     // No tasks AND no ledger rows: re-enabling later must not retro-fire.
     Event::assertNotDispatched(TaskRequested::class);
     expect(DebriefReminder::count())->toBe(0);
-})->skip('Enable once the harness exposes a PluginSettings override; assert manually otherwise.');
+});
 ```
 
-The final case is marked `skip` deliberately: overriding `PluginSettings` in the standalone harness is not a solved pattern in the sibling repos. **Do not delete it.** If, while implementing, you find a clean way to bind a settings double (e.g. `app()->instance(PluginSettings::class, $fake)`), remove the `skip` and make it pass. If not, leave it skipped and note it in the handoff as a known coverage gap — a skipped test that names the gap is honest; a deleted one hides it.
+The final case is NOT skipped: Task 9 found the clean settings double shown above — a container-bound anonymous `PluginSettings` subclass overriding `resolve()`, which is the exact seam `DebriefSettings` reads. `config()`/`PluginNamespace` overrides do not work in a job/unit test because no install registered the manifest with the `PluginManager` singleton, so `resolve()` returns bare defaults.
 
 - [ ] **Step 2: Run it to verify it fails**
 
@@ -4110,7 +4120,7 @@ Add a **Design constraints** section capturing the two findings, because they ar
 - **What was built** — surface summary, per-task commit list (`git log --oneline`).
 - **Firewall proof** — the `git -C vctrbase-php status --porcelain` output (empty) plus the core commit it was built against (`f7ad1f7`).
 - **Gate results** — verbatim Pest / vitest / build / plugin-lint output, with counts.
-- **Deferred items** — Vault archival (`VaultService::addDocument` needs `ObjectStore` bytes and a `keyResolver`); any `StaffDirectory` extension; the skipped `chaseEnabled` settings-override test from Task 9 if it is still skipped; promotion of `DebriefRelation::DEBRIEFS` into core `EntityRelation`.
+- **Deferred items** — Vault archival (`VaultService::addDocument` needs `ObjectStore` bytes and a `keyResolver`); any `StaffDirectory` extension; promotion of `DebriefRelation::DEBRIEFS` into core `EntityRelation`.
 - **First-consumer note** — this plugin is the first caller of `/api/v1/ai/proxy` anywhere in the tree.
 - **Exact release steps the owner would run**, unexecuted:
 
