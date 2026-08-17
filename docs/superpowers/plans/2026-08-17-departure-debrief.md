@@ -3101,11 +3101,21 @@ Append to `src/Services/DebriefService.php`:
     public function escalate(Debrief $debrief, int $threshold, string $reason, TenantContext $ctx): bool
     {
         try {
-            DebriefReminder::create([
-                'debrief_id' => $debrief->id,
-                'threshold_days' => $threshold,
-                'fired_at' => now(),
-            ]);
+            // Wrap the guarded INSERT in its own (possibly nested) transaction.
+            // Postgres aborts the WHOLE transaction on a constraint violation
+            // until it is rolled back, so a bare INSERT here would poison an
+            // enclosing transaction (the request/test transaction, or Task 9's
+            // sweep) the moment the unique index fires on a redelivery, and the
+            // NEXT statement would fail 25P02. DB::transaction opens a SAVEPOINT
+            // when already inside a transaction, so the 23505 rolls back to that
+            // savepoint and the caller's transaction survives. Measured in Task 8.
+            DB::transaction(function () use ($debrief, $threshold): void {
+                DebriefReminder::create([
+                    'debrief_id' => $debrief->id,
+                    'threshold_days' => $threshold,
+                    'fired_at' => now(),
+                ]);
+            });
         } catch (QueryException $e) {
             // 23505 = unique_violation: already fired for this threshold.
             if (($e->errorInfo[0] ?? null) === '23505') {
@@ -3548,7 +3558,7 @@ class ChaseOpenDebriefsJob extends PluginScheduledJob
 }
 ```
 
-Note `escalate()` already returns false on a claimed slot, so no extra idempotency logic belongs here.
+Note `escalate()` already returns false on a claimed slot, so no extra idempotency logic belongs here. It also opens its own SAVEPOINT around the ledger INSERT (Task 8), so calling it in the per-debrief `try/catch` loop is safe even when a threshold was already fired — the unique-violation rolls back to the savepoint without poisoning the sweep.
 
 - [ ] **Step 4: Register the scheduled task**
 
