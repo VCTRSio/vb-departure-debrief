@@ -1,0 +1,162 @@
+{
+  "specVersion": 1,
+  "tier": "module",
+  "slug": "vb-departure-debrief",
+  "name": "Departure Debrief",
+  "navLabel": "Departure Debrief",
+  "navIcon": "doorOpen",
+  "description": "A structured, AI-assisted exit interview that captures a departing employee's tribal knowledge before they leave. HR opens the debrief while the employee is still active; a termination event escalates any unfinished debrief.",
+  "author": "Angus Fox",
+  "category": "hr",
+  "visibility": "marketplace",
+  "publisher": {
+    "org": "VCTRSio",
+    "keyId": "angusfox-ed25519-2026"
+  },
+  "permissions": [
+    {
+      "resource": "debriefs",
+      "actions": [
+        "read",
+        "manage",
+        "export"
+      ],
+      "scope": "rooftop"
+    },
+    {
+      "resource": "admin",
+      "actions": [
+        "manage"
+      ],
+      "scope": "rooftop"
+    }
+  ],
+  "permissionGrants": {
+    "vb-departure-debrief.debriefs.read.rooftop": [
+      "agency_owner",
+      "agency_admin",
+      "group_owner",
+      "group_admin",
+      "rooftop_owner",
+      "rooftop_admin",
+      "department_manager"
+    ],
+    "vb-departure-debrief.debriefs.manage.rooftop": [
+      "agency_owner",
+      "agency_admin",
+      "group_owner",
+      "group_admin",
+      "rooftop_owner",
+      "rooftop_admin",
+      "department_manager"
+    ],
+    "vb-departure-debrief.debriefs.export.rooftop": [
+      "agency_owner",
+      "agency_admin",
+      "group_owner",
+      "group_admin",
+      "rooftop_owner",
+      "rooftop_admin"
+    ],
+    "vb-departure-debrief.admin.manage.rooftop": [
+      "agency_owner",
+      "agency_admin",
+      "group_owner",
+      "group_admin",
+      "rooftop_owner",
+      "rooftop_admin"
+    ]
+  },
+  "settings": {
+    "permission": "vb-departure-debrief.admin.manage.rooftop",
+    "admin": [
+      {
+        "key": "chaseEnabled",
+        "label": "Chase unfinished debriefs",
+        "group": "Reminders",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "chaseThresholdsCsv",
+        "label": "Remind this many days before the last day",
+        "group": "Reminders",
+        "type": "string",
+        "default": "14,7,1",
+        "maxLength": 64
+      },
+      {
+        "key": "aiEnabled",
+        "label": "Enable AI assistance",
+        "group": "AI",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "aiProvider",
+        "label": "AI provider",
+        "group": "AI",
+        "type": "select",
+        "default": "anthropic",
+        "options": [
+          {
+            "value": "anthropic",
+            "label": "Anthropic"
+          },
+          {
+            "value": "openai",
+            "label": "OpenAI"
+          },
+          {
+            "value": "openrouter",
+            "label": "OpenRouter"
+          },
+          {
+            "value": "xai",
+            "label": "xAI"
+          }
+        ]
+      },
+      {
+        "key": "includeCandidFeedback",
+        "label": "Include the candid-feedback questions",
+        "group": "Content",
+        "type": "boolean",
+        "default": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "key": "openDebriefs",
+      "title": "Open departure debriefs",
+      "type": "metric",
+      "permission": "vb-departure-debrief.debriefs.read.rooftop"
+    },
+    {
+      "key": "overdueDebriefs",
+      "title": "Overdue departure debriefs",
+      "type": "metric",
+      "permission": "vb-departure-debrief.debriefs.read.rooftop"
+    },
+    {
+      "key": "recentCompletions",
+      "title": "Recently completed debriefs",
+      "type": "list",
+      "permission": "vb-departure-debrief.debriefs.read.rooftop"
+    }
+  ],
+  "api": {
+    "resources": [
+      "debriefs"
+    ]
+  },
+  "jobs": [
+    {
+      "key": "chase-open-debriefs",
+      "cron": "0 7 * * *",
+      "perTenant": true,
+      "description": "Daily per-tenant sweep: remind the debrief owner as an employee's last day approaches."
+    }
+  ]
+}

@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+#
+# test-in-app.sh — run the Departure Debrief Pest suite against a throwaway
+# vctrbase-php worktree, inside the app container, using a PRIVATE test database.
+#
+# vb-departure-debrief is an EXTERNAL, uploaded, marketplace plugin — it does not live
+# in the app tree. Its tests therefore run against a mounted, throwaway app worktree:
+#
+#   1. Restore the private DB ($DB) from the committed schema dump (shared postgres).
+#   2. Run the app's in-tree migrations (`artisan migrate`) — this creates the
+#      app_user role + pgsql_app connection (enforce_real_rls) but NOT the plugin's
+#      own tables.
+#   2b. Run THIS plugin's migrations from the read-only mount, COMMITTED, before Pest
+#      opens its transaction. A beforeEach hook cannot do this: creating the tables
+#      inside the Pest transaction deadlocks jobs that run on the app_user RLS
+#      connection. Deliberately has no `|| true` — a plugin migration failure must
+#      fail the run loudly.
+#   3. Sync this plugin's tests/ into the worktree at tests/Feature/Plugins/VbDepartureDebrief/
+#      — a path Pest already scans, so the tests inherit the app's TestCase +
+#      DatabaseTransactions + the worktree Pest.php beforeEach hooks.
+#   4. Mount the plugin read-only at /plugin-src and pass the Angus Fox signing key
+#      via env (PLUGIN_PRIV / PLUGIN_PUB) so the signed-install boot test can sign a
+#      real ZIP with this plugin's own publisher key (keyId angusfox-ed25519-2026).
+#   5. Run Pest against the synced test path (or an optional override arg).
+#
+# Usage:
+#   scripts/test-in-app.sh                                       # whole suite
+#   scripts/test-in-app.sh tests/Feature/Plugins/VbDepartureDebrief/MigrationsTest.php
+#   scripts/test-in-app.sh tests/Feature/Plugins/VbDepartureDebrief "--filter=isolation"
+#
+# Env overrides:
+#   MAIN   app repo (has the running docker compose stack)   default: ../../vctrbase-php
+#   WT     throwaway app worktree to mount                    default: ../../vctrbase-php-vb-departure-debrief-test
+#   KEYDIR dir holding angusfox.privkey.b64 / angusfox.pubkey.b64
+#   DB     private test database name                         default: vctrs_test_vb_departure_debrief
+set -euo pipefail
+
+PLUGIN="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+MAIN="${MAIN:-$(cd "$PLUGIN/../../vctrbase-php" && pwd)}"
+WT="${WT:-$PLUGIN/../../vctrbase-php-vb-departure-debrief-test}"
+KEYDIR="${KEYDIR:-$(cd "$PLUGIN/../../.plugin-signing-keys" && pwd)}"
+DB="${DB:-vctrs_test_vb_departure_debrief}"
+
+# Optional args: $1 = test path/dir (relative to worktree root), $2… = extra pest flags.
+TARGET="${1:-tests/Feature/Plugins/VbDepartureDebrief}"
+shift || true
+EXTRA_ARGS="$*"
+
+PRIV="$(cat "$KEYDIR/angusfox.privkey.b64")"
+PUB="$(cat "$KEYDIR/angusfox.pubkey.b64")"
+
+# ── Create the throwaway worktree if missing (pinned, NOT floating HEAD) ────────
+# Pinned to f7ad1f7 so a core commit landing mid-development cannot change what
+# this plugin's suite runs against. Bump deliberately, never implicitly.
+if [ ! -d "$WT" ]; then
+  echo ">> creating throwaway worktree $WT"
+  git -C "$MAIN" worktree add -f --detach "$WT" f7ad1f7 >/dev/null 2>&1
+fi
+WT="$(cd "$WT" && pwd)"
+
+DEST="$WT/tests/Feature/Plugins/VbDepartureDebrief"
+
+echo ">> syncing plugin tests → $DEST"
+rm -rf "$DEST"
+mkdir -p "$DEST"
+cp -R "$PLUGIN/tests/." "$DEST/"
+
+# Remove any in-tree vb-departure-debrief plugin from the throwaway worktree so an
+# in-tree copy cannot shadow the uploaded install (both declare nav key
+# `vb-departure-debrief` and the same route prefix, which would collide with the
+# uploaded plugin installed in-process). This plugin is external-only, so the guard
+# never fires today; it stays as insurance and keeps the harness reproducible
+# (the worktree is a throwaway test mount).
+if [ -d "$WT/plugins/vb-departure-debrief" ]; then
+  echo ">> removing in-tree plugins/vb-departure-debrief from worktree ($WT)"
+  rm -rf "$WT/plugins/vb-departure-debrief"
+fi
+
+cd "$MAIN"
+
+echo ">> restoring $DB from the schema dump (shared postgres, private DB)…"
+docker compose exec -T postgres sh -c \
+  "dropdb -U postgres --if-exists $DB >/dev/null 2>&1; \
+   createdb -U postgres $DB && \
+   psql -q -U postgres -d $DB -f /docker-entrypoint-initdb.d/01-schema.sql >/dev/null 2>&1 && \
+   echo '   '$DB' ready'"
+
+echo ">> running pest ($TARGET) in worktree ($WT)…"
+docker compose run --rm -T \
+  -v "$WT:/var/www/html" \
+  -v "$MAIN/vendor:/var/www/html/vendor" \
+  -v "$PLUGIN:/plugin-src:ro" \
+  -e DB_DATABASE="$DB" -e APP_ENV=testing \
+  -e PLUGIN_SRC=/plugin-src -e PLUGIN_PRIV="$PRIV" -e PLUGIN_PUB="$PUB" \
+  app sh -c "rm -rf database/schema 2>/dev/null || true; \
+             touch .env; \
+             php artisan migrate --force --no-interaction >/dev/null 2>&1 || true; \
+             php artisan migrate --force --no-interaction --realpath --path=/plugin-src/database/migrations; \
+             php -d memory_limit=1024M ./vendor/bin/pest $TARGET $EXTRA_ARGS"
