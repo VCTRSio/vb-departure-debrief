@@ -2,10 +2,19 @@
 
 declare(strict_types=1);
 
+require_once __DIR__.'/bootstrap.php';
+
 /**
  * THE proof: a SIGNED vb-departure-debrief artifact installs into the host,
  * is admitted at a real trust tier, its migrations run, its provider boots,
  * and its routes answer a session-authed HTTP request.
+ *
+ * SCOPE OF THE BOOT CLAIM — the provider is booted by the test harness, not by
+ * the host's own request lifecycle: pluginInstallSignedAndBoot() calls
+ * PluginManager::bootProviders() explicitly. What this test proves is that the
+ * routes a booted provider registered serve a real session-authed request. It
+ * does NOT prove that a fresh web request boots a freshly-installed plugin on
+ * its own — that hook is the host's, and is out of scope here.
  *
  * This is the exact regression the vb-native spike caught: uploaded
  * server-code plugins that never boot in a web request, so their routes 404.
@@ -17,11 +26,12 @@ declare(strict_types=1);
  * publisher pubkey to the host as `plugins.registry_pubkey`, and Keyring's
  * back-compat path turns that single key into a synthetic keyring entry with
  * keyId `registry-pubkey` (our own `angusfox-ed25519-2026` key id never
- * reaches the host through that seam). This host allowlists `registry-pubkey`
- * in `plugins.first_party_key_ids`, so FirstPartyKeys::trustLevelFor() admits
- * the artifact at `signed_first_party` — the tier that lets uploaded PHP run
- * without a per-tenant consent grant. Asserting the tier is the point: it is
- * what makes the boot below legitimate rather than accidental.
+ * reaches the host through that seam). The test PINS `registry-pubkey` into
+ * `plugins.first_party_key_ids` (see below) rather than relying on the host's
+ * env, so FirstPartyKeys::trustLevelFor() admits the artifact at
+ * `signed_first_party` — the tier that lets uploaded PHP run without a
+ * per-tenant consent grant. Asserting the tier is the point: it is what makes
+ * the boot below legitimate rather than accidental.
  *
  * NO widget assertions here: manifest.json ships no `widgets` block yet (the
  * cards and their resolvers land together in a later task), so there is
@@ -37,8 +47,6 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
-require_once __DIR__.'/bootstrap.php';
-
 afterEach(function () {
     // The install extracts to storage/app/plugins/<slug> — a non-transactional
     // on-disk write that survives the test's DB rollback.
@@ -52,6 +60,18 @@ it('installs signed, boots its server code, and serves its session-authed routes
 
     $user = pluginTestUser('rooftop_owner');
     $ctx = pluginBindTenant($user->id);
+
+    // PIN THE ALLOWLIST — this precondition is committed, never ambient. The
+    // harness feeds the publisher pubkey through the `plugins.registry_pubkey`
+    // back-compat seam, which Keyring flattens to keyId `registry-pubkey`; the
+    // committed config default (`vctrs-ed25519-2026`) does not contain it, so on
+    // a host without a VCTRS_PLUGIN_FIRST_PARTY_KEY_IDS override the artifact
+    // would be admitted `signed_third_party`, TrustPolicy would stop
+    // short-circuiting, PluginMigrator would log "Plugin migration skipped" and
+    // create no tables — and this test would fail as if the PLUGIN were broken.
+    // FirstPartyKeys::isFirstParty() reads this config on every call, so setting
+    // it here (before the install computes the tier) is what decides the tier.
+    config()->set('plugins.first_party_key_ids', ['registry-pubkey']);
 
     // Signed install → refresh → explicit migrate (core-gap workaround) → boot.
     pluginInstallSignedAndBoot($ctx);
@@ -77,7 +97,10 @@ it('installs signed, boots its server code, and serves its session-authed routes
     // tenant applies the manifest's permissionGrants, so the rooftop_owner role
     // then holds vb-departure-debrief.debriefs.read.rooftop and the route's
     // `can:` gate answers 200 instead of 403.
-    app(PluginLifecycle::class)->enable('vb-departure-debrief');
+    // enable() returns null when no INSTALLED row exists for this tenant, which
+    // would otherwise surface as a puzzling 403 on the request below. Localize it.
+    expect(app(PluginLifecycle::class)->enable('vb-departure-debrief'))
+        ->not->toBeNull('enable() found no INSTALLED install row to activate');
 
     // The payoff: a real HTTP request through the `web` + `session-api` stack
     // reaches a route the booted plugin registered, and answers the canonical
@@ -104,6 +127,10 @@ it('installs signed, boots its server code, and serves its session-authed routes
         ->getJson('/api/v1/vb-departure-debrief/debriefs/'.Str::uuid()->toString())
         ->assertStatus(404)
         ->assertJsonPath('status', 'error')
+        // COUPLING NOTE FOR TASK 5: this exact string is DebriefController::show()'s
+        // current stub message. Task 5 replaces that method — it must either keep
+        // this message or update this assertion, or this test fails for a reason
+        // that has nothing to do with signed install + boot.
         ->assertJsonPath('error', 'Debrief not found.');
 
     expect(Route::currentRouteName())->toBe('vb-departure-debrief.api.debriefs.show');
