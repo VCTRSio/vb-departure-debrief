@@ -8,6 +8,7 @@ use App\Events\FeedEventRequested;
 use App\Support\EntityReferenceService;
 use App\Support\TenantContext;
 use Illuminate\Support\Facades\DB;
+use Vctrs\Plugins\VbDepartureDebrief\Exceptions\DebriefNotOpenException;
 use Vctrs\Plugins\VbDepartureDebrief\Exceptions\EmployeeNotResolvableException;
 use Vctrs\Plugins\VbDepartureDebrief\Models\Debrief;
 use Vctrs\Plugins\VbDepartureDebrief\Models\DebriefResponse;
@@ -20,11 +21,11 @@ use Vctrs\Plugins\VbDepartureDebrief\Support\StaffLookup;
  * Owns the debrief state transitions. Controllers validate and delegate here;
  * the termination listener and the chase sweep come through here too.
  *
- * INTENDED INVARIANT: this is the only writer of status / completed_at /
- * urgency. Not yet fully true — DebriefController::update() still writes the
- * single HR-initiated `cancelled` transition inline, so that path emits no
- * feed event and enforces no from-state. Folding it into a cancel() here is
- * the right home for it when the remaining transitions land.
+ * INVARIANT: this is the only writer of status / completed_at / urgency.
+ * DebriefController::update() delegates the HR-initiated `cancelled`
+ * transition to cancel() below, so it enforces a from-state and emits the
+ * same feed event every other transition emits. Controllers validate and
+ * delegate; they never assign `status` themselves.
  */
 class DebriefService
 {
@@ -83,25 +84,62 @@ class DebriefService
 
             $this->seedResponses($debrief);
 
+            // Cross-domain edge. Never a FK — the target lives in another
+            // plugin. INSIDE the transaction on purpose: outside it, a
+            // transient link failure returns 500 while a fully-formed debrief
+            // is already committed with no edge, and the obvious retry opens a
+            // SECOND debrief (open() has no idempotency on employee_id).
+            // Safe to nest: link() is idempotent via firstOrCreate on its
+            // unique tuple, and SystemContext::runAsTenant only swaps a
+            // container binding + the tenant GUC, restoring both in a finally.
+            app(EntityReferenceService::class)->link(
+                $ctx->activeTenantType(),
+                $ctx->activeTenantId(),
+                DebriefRelation::DEBRIEF_SOURCE_TYPE,
+                $debrief->id,
+                DebriefRelation::STAFF_TARGET_TYPE,
+                $employeeId,
+                DebriefRelation::DEBRIEFS,
+                $ctx->userId() !== '' ? $ctx->userId() : null,
+            );
+
             return $debrief;
         });
 
-        // Cross-domain edge. Never a FK — the target lives in another plugin.
-        app(EntityReferenceService::class)->link(
-            $ctx->activeTenantType(),
-            $ctx->activeTenantId(),
-            DebriefRelation::DEBRIEF_SOURCE_TYPE,
-            $debrief->id,
-            DebriefRelation::STAFF_TARGET_TYPE,
-            $employeeId,
-            DebriefRelation::DEBRIEFS,
-            $ctx->userId() !== '' ? $ctx->userId() : null,
-        );
-
+        // Feed activity stays OUTSIDE the transaction and swallowed — see
+        // emit(). Fire-and-forget: it must never fail (or roll back) the write.
         $this->emit($ctx, $debrief, 'departure_debrief.opened',
             "A departure debrief was opened for {$debrief->employee_name}.");
 
         return $debrief->refresh();
+    }
+
+    /**
+     * Abandon an OPEN debrief (the employee stayed, or it was raised in error).
+     *
+     * The from-state guard is the point: `cancelled` is terminal, and without
+     * it a COMPLETED debrief could be flipped to cancelled — silently losing a
+     * finished interview, and leaving the chase sweep and the termination
+     * listener reading a row whose status no longer describes it.
+     *
+     * @throws DebriefNotOpenException when the debrief has already reached a
+     *                                 terminal status
+     */
+    public function cancel(Debrief $debrief, TenantContext $ctx): Debrief
+    {
+        if (! $debrief->isOpen()) {
+            throw new DebriefNotOpenException(
+                "That debrief is {$debrief->status}, not open, so it cannot be cancelled.",
+            );
+        }
+
+        $debrief->status = Debrief::STATUS_CANCELLED;
+        $debrief->save();
+
+        $this->emit($ctx, $debrief, 'departure_debrief.cancelled',
+            "The departure debrief for {$debrief->employee_name} was cancelled.");
+
+        return $debrief;
     }
 
     /** Seed one response row per bank question, preserving presentation order. */

@@ -30,6 +30,7 @@ use App\Events\FeedEventRequested;
 use App\Support\EntityReferenceService;
 use Illuminate\Support\Facades\Event;
 use Vctrs\Plugins\StaffHub\StaffDirectory;
+use Vctrs\Plugins\VbDepartureDebrief\Exceptions\DebriefNotOpenException;
 use Vctrs\Plugins\VbDepartureDebrief\Exceptions\EmployeeNotResolvableException;
 use Vctrs\Plugins\VbDepartureDebrief\Models\Debrief;
 use Vctrs\Plugins\VbDepartureDebrief\Models\DebriefResponse;
@@ -137,6 +138,75 @@ it('links the debrief to the staff employee and emits an opened event', function
     Event::assertDispatched(FeedEventRequested::class, fn ($e) => $e->eventType === 'departure_debrief.opened'
         && $e->sourceType === 'vb-departure-debrief'
         && $e->sourceId === $debrief->id);
+});
+
+it('rolls the debrief back when the cross-domain link fails', function () {
+    $ctx = pluginBindTenant(pluginTestUser()->id);
+
+    // A stand-in for the sanctioned seam that fails the way a transient DB
+    // fault would. Bound under the real key, so open() picks it up through
+    // its own app(EntityReferenceService::class) resolve.
+    app()->instance(EntityReferenceService::class, new class
+    {
+        public function link(...$args): string
+        {
+            throw new RuntimeException('link failed');
+        }
+    });
+
+    expect(fn () => app(DebriefService::class)->open([
+        'employeeId' => EMP_ID,
+        'lastDay' => now()->addDays(10)->toDateString(),
+    ], $ctx))->toThrow(RuntimeException::class, 'link failed');
+
+    // THE POINT: link() runs INSIDE the same DB::transaction as the debrief and
+    // its seeded responses, so a link failure takes the whole write with it.
+    // Committed first, the caller would get a 500 while a fully-formed debrief
+    // survived with no cross-domain edge — and the obvious retry would open a
+    // SECOND debrief, since open() has no idempotency on employee_id.
+    expect(Debrief::where('employee_id', EMP_ID)->count())->toBe(0);
+    expect(DebriefResponse::count())->toBe(0);
+});
+
+it('cancels an open debrief and emits the transition', function () {
+    Event::fake([FeedEventRequested::class]);
+    $ctx = pluginBindTenant(pluginTestUser()->id);
+
+    $debrief = app(DebriefService::class)->open([
+        'employeeId' => EMP_ID,
+        'lastDay' => now()->addDays(10)->toDateString(),
+    ], $ctx);
+
+    $cancelled = app(DebriefService::class)->cancel($debrief, $ctx);
+
+    expect($cancelled->status)->toBe(Debrief::STATUS_CANCELLED);
+    expect(Debrief::findOrFail($debrief->id)->status)->toBe(Debrief::STATUS_CANCELLED);
+
+    // Every transition emits — that is why the service owns them all.
+    Event::assertDispatched(FeedEventRequested::class, fn ($e) => $e->eventType === 'departure_debrief.cancelled'
+        && $e->sourceId === $debrief->id);
+});
+
+it('refuses to cancel a debrief that has left the open statuses', function () {
+    $ctx = pluginBindTenant(pluginTestUser()->id);
+
+    $debrief = app(DebriefService::class)->open([
+        'employeeId' => EMP_ID,
+        'lastDay' => now()->addDays(10)->toDateString(),
+    ], $ctx);
+
+    $debrief->status = Debrief::STATUS_COMPLETED;
+    $debrief->save();
+
+    expect(fn () => app(DebriefService::class)->cancel($debrief, $ctx))
+        ->toThrow(DebriefNotOpenException::class);
+
+    expect(Debrief::findOrFail($debrief->id)->status)->toBe(Debrief::STATUS_COMPLETED);
+
+    // Its OWN type, for the same reason EmployeeNotResolvableException is: a
+    // bare catch (RuntimeException) in a controller would also swallow
+    // QueryException and answer a DB fault with a 422 carrying raw SQL.
+    expect(new DebriefNotOpenException)->toBeInstanceOf(RuntimeException::class);
 });
 
 it('refuses to open a debrief for an employee the seam cannot resolve', function () {

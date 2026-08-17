@@ -158,6 +158,104 @@ it('lets HR revise the fields the staff seam can never supply', function () {
     expect(Debrief::findOrFail($id)->status)->toBe(Debrief::STATUS_DRAFT);
 });
 
+it('stamps the admin edit trail on every HR revision', function () {
+    $user = vbDdBootApi();
+
+    $id = $this->actingAs($user)
+        ->postJson('/api/v1/vb-departure-debrief/debriefs', [
+            'employeeId' => VB_DD_API_EMP_ID,
+        ])
+        ->assertStatus(201)
+        ->json('data.debrief.id');
+
+    // Freshly opened: nothing has been EDITED yet, so the trail is empty.
+    $fresh = Debrief::findOrFail($id);
+    expect($fresh->edited_at)->toBeNull();
+    expect((int) $fresh->edit_count)->toBe(0);
+
+    $this->actingAs($user)
+        ->putJson('/api/v1/vb-departure-debrief/debriefs/'.$id, ['tenureYears' => 3.5])
+        ->assertOk();
+
+    // The edit went through AdminManageable::applyAdminEdit(), which fills the
+    // model AND stamps these three. A hand-rolled fill + save() would leave
+    // every one of them untouched — AuditObserver implements only updated()
+    // and writes none of these columns, so nothing else compensates.
+    $edited = Debrief::findOrFail($id);
+    expect((float) $edited->tenure_years)->toBe(3.5);
+    expect($edited->edited_at)->not->toBeNull();
+    expect($edited->edited_by_id)->toBe($user->id);
+    expect((int) $edited->edit_count)->toBe(1);
+
+    // And it COUNTS edits — a second revision increments rather than re-stamps.
+    $this->actingAs($user)
+        ->putJson('/api/v1/vb-departure-debrief/debriefs/'.$id, [
+            'departureReason' => 'voluntary',
+        ])
+        ->assertOk();
+
+    expect((int) Debrief::findOrFail($id)->edit_count)->toBe(2);
+});
+
+it('refuses to cancel a debrief that is no longer open', function () {
+    $user = vbDdBootApi();
+
+    $id = $this->actingAs($user)
+        ->postJson('/api/v1/vb-departure-debrief/debriefs', [
+            'employeeId' => VB_DD_API_EMP_ID,
+        ])
+        ->assertStatus(201)
+        ->json('data.debrief.id');
+
+    // While it is OPEN, cancelling is the legitimate HR action.
+    $this->actingAs($user)
+        ->putJson('/api/v1/vb-departure-debrief/debriefs/'.$id, ['status' => 'cancelled'])
+        ->assertOk()
+        ->assertJsonPath('data.debrief.status', Debrief::STATUS_CANCELLED);
+
+    // Now a SECOND debrief, driven to a terminal status. (Task 6 owns the
+    // complete() transition; this test only needs the row in that state.)
+    $other = $this->actingAs($user)
+        ->postJson('/api/v1/vb-departure-debrief/debriefs', [
+            'employeeId' => VB_DD_API_EMP_ID,
+        ])
+        ->assertStatus(201)
+        ->json('data.debrief.id');
+
+    $completed = Debrief::findOrFail($other);
+    $completed->status = Debrief::STATUS_COMPLETED;
+    $completed->completed_at = now();
+    $completed->save();
+
+    // THE REGRESSION THIS PINS: without a from-state guard this wrote
+    // `cancelled` straight onto a FINISHED debrief — losing the completion
+    // silently, emitting no feed event, and leaving the chase sweep and the
+    // termination listener reading a status that no longer described the row.
+    $this->actingAs($user)
+        ->putJson('/api/v1/vb-departure-debrief/debriefs/'.$other, ['status' => 'cancelled'])
+        ->assertStatus(422)
+        ->assertJsonPath('status', 'error');
+
+    expect(Debrief::findOrFail($other)->status)->toBe(Debrief::STATUS_COMPLETED);
+});
+
+it('answers 404, not 500, for an id that is not a uuid', function () {
+    $user = vbDdBootApi();
+
+    // `id` is a Postgres `uuid` column: a looser route constraint let `abc`
+    // through to find(), where the driver raised `invalid input syntax for
+    // type uuid` and the client got a 500 for an obvious typo.
+    foreach (['abc', 'not-a-uuid', '11111111-1111-1111-1111-11111111111'] as $bad) {
+        $this->actingAs($user)
+            ->getJson('/api/v1/vb-departure-debrief/debriefs/'.$bad)
+            ->assertStatus(404);
+
+        $this->actingAs($user)
+            ->putJson('/api/v1/vb-departure-debrief/debriefs/'.$bad, ['tenureYears' => 1.0])
+            ->assertStatus(404);
+    }
+});
+
 it('answers 422 when the employee is not resolvable as active staff', function () {
     $user = vbDdBootApi();
 

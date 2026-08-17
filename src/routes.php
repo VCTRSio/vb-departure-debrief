@@ -7,6 +7,19 @@ use Vctrs\Plugins\VbDepartureDebrief\Http\Controllers\DebriefController;
 use Vctrs\Plugins\VbDepartureDebrief\Http\Controllers\StaffPickerController;
 
 /**
+ * `id` is a Postgres `uuid` column, so the route constraint must be the full
+ * uuid SHAPE, not merely the uuid ALPHABET. A looser `[0-9a-f-]+` matches
+ * `/debriefs/abc`, which then reaches find() and raises `invalid input syntax
+ * for type uuid` — a 500 for what is plainly a client typo. Constrained here,
+ * the router simply never matches and the request 404s.
+ *
+ * A local variable, not a const: Route::group() `require`s this file (not
+ * require_once), so every provider boot in a long-lived process re-executes
+ * it — a file-scoped const would be a redeclaration.
+ */
+$uuidPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+
+/**
  * Session-authed client-fetch API. Every route carries its own coarse `can:`
  * gate; fine-grained and PII gates live in the controller bodies via
  * PermissionResolver::grants(). Responses use the ApiResponse envelope.
@@ -14,14 +27,14 @@ use Vctrs\Plugins\VbDepartureDebrief\Http\Controllers\StaffPickerController;
 Route::middleware(['web', 'session-api'])
     ->prefix('api/v1/vb-departure-debrief')
     ->name('vb-departure-debrief.api.')
-    ->group(function () {
+    ->group(function () use ($uuidPattern) {
         Route::get('/debriefs', [DebriefController::class, 'index'])
             ->middleware('can:vb-departure-debrief.debriefs.read.rooftop')
             ->name('debriefs.index');
 
         Route::get('/debriefs/{id}', [DebriefController::class, 'show'])
             ->middleware('can:vb-departure-debrief.debriefs.read.rooftop')
-            ->where('id', '[0-9a-f-]+')
+            ->where('id', $uuidPattern)
             ->name('debriefs.show');
 
         Route::post('/debriefs', [DebriefController::class, 'store'])
@@ -30,7 +43,7 @@ Route::middleware(['web', 'session-api'])
 
         Route::put('/debriefs/{id}', [DebriefController::class, 'update'])
             ->middleware('can:vb-departure-debrief.debriefs.manage.rooftop')
-            ->where('id', '[0-9a-f-]+')
+            ->where('id', $uuidPattern)
             ->name('debriefs.update');
 
         // Assignable = still active. Opening a debrief after termination is

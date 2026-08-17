@@ -9,6 +9,7 @@ use App\Support\ApiResponse;
 use App\Support\TenantContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Vctrs\Plugins\VbDepartureDebrief\Exceptions\DebriefNotOpenException;
 use Vctrs\Plugins\VbDepartureDebrief\Exceptions\EmployeeNotResolvableException;
 use Vctrs\Plugins\VbDepartureDebrief\Models\Debrief;
 use Vctrs\Plugins\VbDepartureDebrief\Models\DebriefResponse;
@@ -39,8 +40,8 @@ class DebriefController
         // HR worklist order: urgent first, then soonest last day. Rows with no
         // last day sort last rather than ahead of everything.
         $debriefs = Debrief::query()
+            ->active()
             ->when(isset($validated['status']), fn ($q) => $q->where('status', $validated['status']))
-            ->whereNull('deleted_at')
             ->orderByRaw('CASE WHEN urgency = ? THEN 0 ELSE 1 END', [Debrief::URGENCY_URGENT])
             ->orderByRaw('last_day IS NULL, last_day ASC')
             ->limit((int) ($validated['limit'] ?? 50))
@@ -56,7 +57,9 @@ class DebriefController
     {
         $ctx = app(TenantContext::class);
 
-        $debrief = Debrief::query()->whereNull('deleted_at')->find($id);
+        // active() is AdminManageable's own scope for "not soft-deleted" —
+        // one definition, so this stays correct if the convention changes.
+        $debrief = Debrief::query()->active()->find($id);
         if ($debrief === null) {
             return ApiResponse::error(self::NOT_FOUND, 404);
         }
@@ -124,23 +127,48 @@ class DebriefController
             'status' => 'sometimes|string|in:cancelled',
         ]);
 
-        $debrief = Debrief::query()->whereNull('deleted_at')->find($id);
+        $debrief = Debrief::query()->active()->find($id);
         if ($debrief === null) {
             return ApiResponse::error(self::NOT_FOUND, 404);
         }
 
+        $ctx = app(TenantContext::class);
+
+        // `status` is a STATE TRANSITION, not a field edit. DebriefService is
+        // the only writer of it: it enforces the from-state (a completed
+        // debrief must not silently become cancelled) and emits the feed event
+        // every other transition emits. Run it FIRST so a refused transition
+        // leaves nothing half-written.
+        if (($validated['status'] ?? null) === Debrief::STATUS_CANCELLED) {
+            try {
+                $debrief = $this->service->cancel($debrief, $ctx);
+            } catch (DebriefNotOpenException $e) {
+                // Narrow on purpose — never `catch (RuntimeException)`, which
+                // would also swallow QueryException (extends PDOException
+                // extends RuntimeException) and answer a DB fault with a 422.
+                return ApiResponse::error($e->getMessage(), 422);
+            }
+        }
+
+        // Everything else is an HR field edit and goes through the
+        // core-sanctioned edit path, which fills the model AND stamps
+        // edited_at / edited_by_id / edit_count. A hand-rolled fill + save()
+        // skips all three, leaving the edit trail empty while the schema (and
+        // SAFE_FIELDS) advertise it — AuditObserver compensates for none of it.
+        $fields = [];
         $map = [
             'lastDay' => 'last_day',
             'tenureYears' => 'tenure_years',
             'departureReason' => 'departure_reason',
-            'status' => 'status',
         ];
         foreach ($map as $in => $col) {
             if (array_key_exists($in, $validated)) {
-                $debrief->{$col} = $validated[$in];
+                $fields[$col] = $validated[$in];
             }
         }
-        $debrief->save();
+        if ($fields !== []) {
+            $debrief->applyAdminEdit($fields, $ctx->userId());
+        }
 
         return ApiResponse::success(['debrief' => $debrief->refresh()->only(Debrief::SAFE_FIELDS)]);
     }
