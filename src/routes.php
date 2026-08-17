@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Support\ApiResponse;
 use Illuminate\Support\Facades\Route;
 use Vctrs\Plugins\VbDepartureDebrief\Http\Controllers\DebriefController;
+use Vctrs\Plugins\VbDepartureDebrief\Http\Controllers\ExportController;
 use Vctrs\Plugins\VbDepartureDebrief\Http\Controllers\ResponseController;
 use Vctrs\Plugins\VbDepartureDebrief\Http\Controllers\StaffPickerController;
 use Vctrs\Plugins\VbDepartureDebrief\Support\DebriefSettings;
@@ -40,6 +41,16 @@ Route::middleware(['web', 'session-api'])
             ->middleware('can:vb-departure-debrief.debriefs.read.rooftop')
             ->where('id', $uuidPattern)
             ->name('debriefs.show');
+
+        // Its OWN ability — deliberately separate from debriefs.read: this file
+        // concentrates the tenant's tribal knowledge plus candid feedback about
+        // the employer, so a read-only viewer must NOT be able to download it.
+        // Returns a raw file download (Content-Disposition: attachment), not the
+        // ApiResponse envelope every other route uses.
+        Route::get('/debriefs/{id}/export', [ExportController::class, 'show'])
+            ->middleware('can:vb-departure-debrief.debriefs.export.rooftop')
+            ->where('id', $uuidPattern)
+            ->name('debriefs.export');
 
         Route::post('/debriefs', [DebriefController::class, 'store'])
             ->middleware('can:vb-departure-debrief.debriefs.manage.rooftop')
