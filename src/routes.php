@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Support\Facades\Route;
 use Vctrs\Plugins\VbDepartureDebrief\Http\Controllers\DebriefController;
+use Vctrs\Plugins\VbDepartureDebrief\Http\Controllers\StaffPickerController;
 
 /**
  * Session-authed client-fetch API. Every route carries its own coarse `can:`
@@ -22,4 +23,19 @@ Route::middleware(['web', 'session-api'])
             ->middleware('can:vb-departure-debrief.debriefs.read.rooftop')
             ->where('id', '[0-9a-f-]+')
             ->name('debriefs.show');
+
+        Route::post('/debriefs', [DebriefController::class, 'store'])
+            ->middleware('can:vb-departure-debrief.debriefs.manage.rooftop')
+            ->name('debriefs.store');
+
+        Route::put('/debriefs/{id}', [DebriefController::class, 'update'])
+            ->middleware('can:vb-departure-debrief.debriefs.manage.rooftop')
+            ->where('id', '[0-9a-f-]+')
+            ->name('debriefs.update');
+
+        // Assignable = still active. Opening a debrief after termination is
+        // impossible by design, so the picker only ever offers active staff.
+        Route::get('/staff/assignable', [StaffPickerController::class, 'index'])
+            ->middleware('can:vb-departure-debrief.debriefs.manage.rooftop')
+            ->name('staff.assignable');
     });
