@@ -32,6 +32,14 @@ Every task's requirements implicitly include this section.
 - Test harness: `bash scripts/test-in-app.sh` against a throwaway worktree pinned to core `f7ad1f7`.
 - **Run the FULL Pest suite, never a single file**, before declaring a task done.
 - Do NOT add a `beforeEach` migration hook for plugin tables — creating tables inside the owner-connection test transaction deadlocks jobs on the `app_user` RLS connection.
+
+  **Measured in Task 2, not theoretical.** `pluginRunMigrations()` inside `beforeEach` takes `ACCESS EXCLUSIVE` on the tables for the life of the Pest transaction, so any read on the `pgsql_app` connection blocks forever — the run hard-hangs rather than failing. It is also redundant: `scripts/test-in-app.sh` already created the tables committed. **No test file in this plan calls `pluginRunMigrations()`.**
+
+- **Cross-connection test visibility.** Pest wraps each test in a transaction on the owner connection. A row seeded there is invisible to a separate `app_user`/`pgsql_app` session, which is its own connection. Any test that writes a row and then reads it back through `pgsql_app` must seed on a **committed** `pgsql_ddl` clone — the `vb-loaner-fleet` / `vb-oem-cert` house pattern — and clean up after itself.
+
+- **`PLUGIN_TEST_TENANT` is `11111111-1111-1111-1111-111111111111`** (host `tests/Pest.php:140`). Never use that literal as a "second tenant" in an isolation test — it silently turns a cross-tenant assertion into a same-tenant one that passes for the wrong reason. Use `22222222-2222-2222-2222-222222222222`.
+
+- **`WITH CHECK` is required on these tables' policies, but a cross-tenant `INSERT` test does not prove it.** Postgres reuses the `USING` expression as the check expression when a `FOR ALL` policy omits `WITH CHECK`, so that INSERT is refused either way (verified empirically in Task 2 by stripping the clause). What actually pins `WITH CHECK` is `MigrationsTest`'s assertion that `pg_policy.polwithcheck` is not null.
 - Do NOT copy test mocks from `vb-loaner-fleet`, `vb-looker-studio`, `vb-google-business-profile`, `vb-hrizn`, or `vb-vendor-manager` — they carry a stale 3-arg `StaffDirectory::lookup` signature that fatals against current core. The current signature is `lookup(string $tenantType, string $tenantId, string $id, bool $includePii = false)`.
 - Commit after every task with a conventional-commit message.
 
@@ -562,9 +570,11 @@ declare(strict_types=1);
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
-beforeEach(function () {
-    pluginRunMigrations();
-});
+// NO beforeEach migration hook. scripts/test-in-app.sh already created these
+// tables COMMITTED, outside the Pest transaction. Calling pluginRunMigrations()
+// here is redundant AND hangs: its ALTER TABLE takes ACCESS EXCLUSIVE for the
+// life of the test transaction, so any read on the pgsql_app connection blocks
+// forever. (Verified in Task 2 against pg_stat_activity.)
 
 $tables = [
     'vb_departure_debrief_debriefs',
@@ -978,9 +988,11 @@ declare(strict_types=1);
 use Illuminate\Support\Facades\DB;
 use Vctrs\Plugins\VbDepartureDebrief\Models\Debrief;
 
-beforeEach(function () {
-    pluginRunMigrations();
-});
+// NO beforeEach migration hook. scripts/test-in-app.sh already created these
+// tables COMMITTED, outside the Pest transaction. Calling pluginRunMigrations()
+// here is redundant AND hangs: its ALTER TABLE takes ACCESS EXCLUSIVE for the
+// life of the test transaction, so any read on the pgsql_app connection blocks
+// forever. (Verified in Task 2 against pg_stat_activity.)
 
 /**
  * Write one debrief into tenant A, then read as tenant B on the RLS
@@ -989,7 +1001,9 @@ beforeEach(function () {
  */
 it('never leaks a debrief across tenants on the app_user connection', function () {
     $tenantA = PLUGIN_TEST_TENANT;
-    $tenantB = '11111111-1111-1111-1111-111111111111';
+    // MUST NOT equal PLUGIN_TEST_TENANT, which IS '1111...1111' in the host's
+    // tests/Pest.php — using it here silently makes this a same-tenant test.
+    $tenantB = '22222222-2222-2222-2222-222222222222';
 
     pluginBindTenant('00000000-0000-0000-0000-0000000000aa', $tenantA);
     $debrief = Debrief::create([
@@ -1018,7 +1032,9 @@ it('never leaks a debrief across tenants on the app_user connection', function (
 
 it('refuses a cross-tenant INSERT via the policy WITH CHECK clause', function () {
     $tenantA = PLUGIN_TEST_TENANT;
-    $tenantB = '11111111-1111-1111-1111-111111111111';
+    // MUST NOT equal PLUGIN_TEST_TENANT, which IS '1111...1111' in the host's
+    // tests/Pest.php — using it here silently makes this a same-tenant test.
+    $tenantB = '22222222-2222-2222-2222-222222222222';
 
     DB::connection('pgsql_app')->statement("SET app.tenant_type = 'rooftop'");
     DB::connection('pgsql_app')->statement("SET app.tenant_id = '{$tenantA}'");
@@ -1697,9 +1713,9 @@ use Vctrs\Plugins\VbDepartureDebrief\Tests\Support\FakeStaffDirectory;
 
 const EMP_ID = '33333333-3333-3333-3333-333333333333';
 
+// No pluginRunMigrations() here — test-in-app.sh pre-migrates COMMITTED and the
+// in-transaction ALTER TABLE would deadlock the app_user connection (Task 2).
 beforeEach(function () {
-    pluginRunMigrations();
-
     // The standalone harness may run with staff-hub DISABLED. Bind a fake —
     // test-only, no src change.
     app()->instance(StaffDirectory::class, new FakeStaffDirectory([[
@@ -2221,8 +2237,9 @@ function openTestDebrief(): array
     return [$debrief, $ctx];
 }
 
+// No pluginRunMigrations() here — test-in-app.sh pre-migrates COMMITTED and the
+// in-transaction ALTER TABLE would deadlock the app_user connection (Task 2).
 beforeEach(function () {
-    pluginRunMigrations();
     app()->instance(StaffDirectory::class, new FakeStaffDirectory([[
         'id' => RESP_EMP_ID,
         'display_name' => 'Sam Okafor',
@@ -2556,8 +2573,9 @@ use Vctrs\Plugins\VbDepartureDebrief\Tests\Support\FakeStaffDirectory;
 
 const EXPORT_EMP_ID = '66666666-6666-6666-6666-666666666666';
 
+// No pluginRunMigrations() here — test-in-app.sh pre-migrates COMMITTED and the
+// in-transaction ALTER TABLE would deadlock the app_user connection (Task 2).
 beforeEach(function () {
-    pluginRunMigrations();
     app()->instance(StaffDirectory::class, new FakeStaffDirectory([[
         'id' => EXPORT_EMP_ID,
         'display_name' => 'Priya Nair',
@@ -2881,8 +2899,9 @@ function terminatedEvent(string $tenantId, string $employeeId): FeedEventRequest
     );
 }
 
+// No pluginRunMigrations() here — test-in-app.sh pre-migrates COMMITTED and the
+// in-transaction ALTER TABLE would deadlock the app_user connection (Task 2).
 beforeEach(function () {
-    pluginRunMigrations();
     app()->instance(StaffDirectory::class, new FakeStaffDirectory([[
         'id' => TERM_EMP_ID,
         'display_name' => 'Alex Vance',
@@ -3249,8 +3268,9 @@ function openDebriefDueIn(int $days, $ctx): Debrief
     ], $ctx);
 }
 
+// No pluginRunMigrations() here — test-in-app.sh pre-migrates COMMITTED and the
+// in-transaction ALTER TABLE would deadlock the app_user connection (Task 2).
 beforeEach(function () {
-    pluginRunMigrations();
     app()->instance(StaffDirectory::class, new FakeStaffDirectory([[
         'id' => SWEEP_EMP_ID,
         'display_name' => 'Jo Meyer',
@@ -3560,8 +3580,9 @@ function widgetProvider(): VbDepartureDebriefServiceProvider
     );
 }
 
+// No pluginRunMigrations() here — test-in-app.sh pre-migrates COMMITTED and the
+// in-transaction ALTER TABLE would deadlock the app_user connection (Task 2).
 beforeEach(function () {
-    pluginRunMigrations();
     app()->instance(StaffDirectory::class, new FakeStaffDirectory([[
         'id' => WIDGET_EMP_ID,
         'display_name' => 'Robin Cole',
