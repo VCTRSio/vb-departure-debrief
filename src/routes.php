@@ -17,4 +17,9 @@ Route::middleware(['web', 'session-api'])
         Route::get('/debriefs', [DebriefController::class, 'index'])
             ->middleware('can:vb-departure-debrief.debriefs.read.rooftop')
             ->name('debriefs.index');
+
+        Route::get('/debriefs/{id}', [DebriefController::class, 'show'])
+            ->middleware('can:vb-departure-debrief.debriefs.read.rooftop')
+            ->where('id', '[0-9a-f-]+')
+            ->name('debriefs.show');
     });

@@ -13,4 +13,15 @@ class DebriefController
     {
         return ApiResponse::success(['debriefs' => []]);
     }
+
+    /**
+     * Stub: the route exists and is reachable, but the read model does not land
+     * until the debrief detail task. The message is deliberately distinct from
+     * the host's generic API 404 ('Not found') so a test can tell "this
+     * controller answered" apart from "no route matched".
+     */
+    public function show(string $id): JsonResponse
+    {
+        return ApiResponse::error('Debrief not found.', 404);
+    }
 }
