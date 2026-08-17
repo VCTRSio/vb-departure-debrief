@@ -2484,7 +2484,7 @@ use App\Support\ApiResponse;
 use App\Support\TenantContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use RuntimeException;
+use Vctrs\Plugins\VbDepartureDebrief\Exceptions\DebriefNotOpenException;
 use Vctrs\Plugins\VbDepartureDebrief\Models\Debrief;
 use Vctrs\Plugins\VbDepartureDebrief\Models\DebriefResponse;
 use Vctrs\Plugins\VbDepartureDebrief\Services\DebriefService;
