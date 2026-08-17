@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace Vctrs\Plugins\VbDepartureDebrief\Services;
 
 use App\Events\FeedEventRequested;
+use App\Events\TaskRequested;
 use App\Support\EntityReferenceService;
 use App\Support\TenantContext;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Vctrs\Plugins\VbDepartureDebrief\Exceptions\DebriefNotOpenException;
 use Vctrs\Plugins\VbDepartureDebrief\Exceptions\EmployeeNotResolvableException;
 use Vctrs\Plugins\VbDepartureDebrief\Models\Debrief;
+use Vctrs\Plugins\VbDepartureDebrief\Models\DebriefReminder;
 use Vctrs\Plugins\VbDepartureDebrief\Models\DebriefResponse;
 use Vctrs\Plugins\VbDepartureDebrief\Support\DebriefRelation;
 use Vctrs\Plugins\VbDepartureDebrief\Support\DebriefSettings;
@@ -240,6 +243,60 @@ class DebriefService
                 'sort_order' => $i,
             ]);
         }
+    }
+
+    /**
+     * Claim a ledger slot and fire the chase/escalation task.
+     *
+     * The ledger INSERT comes first and its unique index is the idempotency
+     * guard — a duplicate-key violation means another run (or a redelivered
+     * event) already handled this threshold, so we return false rather than
+     * double-firing. Read-then-write would be racy; this is not.
+     *
+     * Kept general on purpose: Task 9's daily sweep reuses this with real day
+     * thresholds, so nothing here hard-codes the terminated sentinel (-1).
+     */
+    public function escalate(Debrief $debrief, int $threshold, string $reason, TenantContext $ctx): bool
+    {
+        try {
+            // Wrap the guarded INSERT in its own (possibly nested) transaction.
+            // Postgres aborts the WHOLE transaction on a constraint violation
+            // until it is rolled back, so a bare INSERT here would poison an
+            // enclosing transaction (e.g. the request/test transaction) once
+            // the unique index fires on a redelivery. DB::transaction opens a
+            // SAVEPOINT when already inside a transaction, so the 23505 rolls
+            // back to that savepoint and the caller's transaction survives.
+            DB::transaction(function () use ($debrief, $threshold): void {
+                DebriefReminder::create([
+                    'debrief_id' => $debrief->id,
+                    'threshold_days' => $threshold,
+                    'fired_at' => now(),
+                ]);
+            });
+        } catch (QueryException $e) {
+            // 23505 = unique_violation: already fired for this threshold.
+            if (($e->errorInfo[0] ?? null) === '23505') {
+                return false;
+            }
+            throw $e;
+        }
+
+        $urgent = $threshold <= 1;
+
+        event(new TaskRequested(
+            pluginNamespace: self::PLUGIN_NAMESPACE,
+            tenantType: $ctx->activeTenantType(),
+            tenantId: $ctx->activeTenantId(),
+            requestedBy: TenantContext::SYSTEM_ACTOR,
+            title: "Departure debrief for {$debrief->employee_name}",
+            description: $reason,
+            priority: $urgent ? 'high' : 'normal',
+            assignedTo: $debrief->owner_user_id,
+            department: $debrief->employee_department_name,
+            dueAt: $debrief->last_day?->toDateString(),
+        ));
+
+        return true;
     }
 
     /** Fire-and-forget activity. A feed failure must never fail the write. */
