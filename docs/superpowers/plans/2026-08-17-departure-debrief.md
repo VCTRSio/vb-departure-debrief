@@ -35,6 +35,8 @@ Every task's requirements implicitly include this section.
 
   **Measured in Task 2, not theoretical.** `pluginRunMigrations()` inside `beforeEach` takes `ACCESS EXCLUSIVE` on the tables for the life of the Pest transaction, so any read on the `pgsql_app` connection blocks forever — the run hard-hangs rather than failing. It is also redundant: `scripts/test-in-app.sh` already created the tables committed. **No test file in this plan calls `pluginRunMigrations()`.**
 
+- **Any test file using `FakeStaffDirectory` must also `require_once __DIR__.'/Support/FakeStaffDirectory.php';`.** `tests/bootstrap.php` maps `Vctrs\Plugins\VbDepartureDebrief\` to `PLUGIN_SRC/src` only, so `…\Tests\Support\FakeStaffDirectory` resolves to a nonexistent `src/Tests/…` path and the host's `Tests\` → `tests/` mapping does not match either. Measured in Task 4 with an autoload probe, not assumed.
+
 - **Every test file must open with `require_once __DIR__.'/bootstrap.php';`** immediately after `declare(strict_types=1);`. Nothing auto-loads `tests/bootstrap.php` — it is what registers the `Vctrs\Plugins\VbDepartureDebrief\` PSR-4 autoloader and defines `pluginSrc()`, `pluginRunMigrations()`, `pluginBindTenant()`, `pluginZip()`, and `pluginInstallSignedAndBoot()`. Omit it and the file dies with `Call to undefined function pluginBindTenant()` or a missing-class error. (Task 2 hit this; it costs a wasted RED run per file.)
 
 - **Cross-connection test visibility.** Pest wraps each test in a transaction on the owner connection. A row seeded there is invisible to a separate `app_user`/`pgsql_app` session, which is its own connection. Any test that writes a row and then reads it back through `pgsql_app` must seed on a **committed** `pgsql_ddl` clone — the `vb-loaner-fleet` / `vb-oem-cert` house pattern — and clean up after itself.
@@ -1731,6 +1733,9 @@ git add -A && git commit -m "feat: question bank, relation vocab, settings reade
 declare(strict_types=1);
 
 require_once __DIR__.'/bootstrap.php';
+// tests/bootstrap.php maps the plugin namespace to src/ ONLY, so the
+// Tests\Support namespace does NOT autoload (measured in Task 4).
+require_once __DIR__.'/Support/FakeStaffDirectory.php';
 
 use App\Events\FeedEventRequested;
 use App\Support\EntityReferenceService;
@@ -2260,6 +2265,9 @@ and use them in `complete()`'s allowlist and in this task's tests instead of bar
 declare(strict_types=1);
 
 require_once __DIR__.'/bootstrap.php';
+// tests/bootstrap.php maps the plugin namespace to src/ ONLY, so the
+// Tests\Support namespace does NOT autoload (measured in Task 4).
+require_once __DIR__.'/Support/FakeStaffDirectory.php';
 
 use App\Events\FeedEventRequested;
 use Illuminate\Support\Facades\Event;
@@ -2611,6 +2619,9 @@ Ships the artifact HR circulates. No Vault, no ObjectStore — that fork was def
 declare(strict_types=1);
 
 require_once __DIR__.'/bootstrap.php';
+// tests/bootstrap.php maps the plugin namespace to src/ ONLY, so the
+// Tests\Support namespace does NOT autoload (measured in Task 4).
+require_once __DIR__.'/Support/FakeStaffDirectory.php';
 
 use Vctrs\Plugins\StaffHub\StaffDirectory;
 use Vctrs\Plugins\VbDepartureDebrief\Models\DebriefResponse;
@@ -2920,6 +2931,9 @@ git add -A && git commit -m "feat: server-rendered markdown and json debrief exp
 declare(strict_types=1);
 
 require_once __DIR__.'/bootstrap.php';
+// tests/bootstrap.php maps the plugin namespace to src/ ONLY, so the
+// Tests\Support namespace does NOT autoload (measured in Task 4).
+require_once __DIR__.'/Support/FakeStaffDirectory.php';
 
 use App\Events\FeedEventRequested;
 use App\Events\TaskRequested;
@@ -3299,6 +3313,9 @@ Three consequences that are easy to get wrong:
 declare(strict_types=1);
 
 require_once __DIR__.'/bootstrap.php';
+// tests/bootstrap.php maps the plugin namespace to src/ ONLY, so the
+// Tests\Support namespace does NOT autoload (measured in Task 4).
+require_once __DIR__.'/Support/FakeStaffDirectory.php';
 
 use App\Events\TaskRequested;
 use Illuminate\Support\Facades\Event;
@@ -3613,6 +3630,9 @@ same set — that test is what keeps the two halves from drifting apart again.
 declare(strict_types=1);
 
 require_once __DIR__.'/bootstrap.php';
+// tests/bootstrap.php maps the plugin namespace to src/ ONLY, so the
+// Tests\Support namespace does NOT autoload (measured in Task 4).
+require_once __DIR__.'/Support/FakeStaffDirectory.php';
 
 use App\Plugins\PluginManifest;
 use Vctrs\Plugins\StaffHub\StaffDirectory;
