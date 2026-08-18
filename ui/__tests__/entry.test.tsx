@@ -69,10 +69,21 @@ describe('askAi', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it('returns the content on success', async () => {
-    vi.spyOn(apiClient, 'post').mockResolvedValue({ data: { data: { content: 'hello' } } } as any);
+  it('returns the content on success and hits the /ai/proxy path (relative to the /api/v1 baseURL)', async () => {
+    const post = vi.spyOn(apiClient, 'post').mockResolvedValue({ data: { data: { content: 'hello' } } } as any);
     const outcome = await askAi('anthropic', 'sys', 'user');
     expect(outcome).toEqual({ ok: true, value: 'hello' });
+    // Pin the resolved proxy path so a double-prefix regression (/api/v1/api/v1/ai/proxy) fails here.
+    expect(post).toHaveBeenCalledWith(
+      '/ai/proxy',
+      expect.objectContaining({
+        provider: 'anthropic',
+        messages: [
+          { role: 'system', content: 'sys' },
+          { role: 'user', content: 'user' },
+        ],
+      }),
+    );
   });
 
   it.each([

@@ -35,7 +35,7 @@ export async function askAi(
   }
 
   try {
-    const { data } = await apiClient.post('/api/v1/ai/proxy', {
+    const { data } = await apiClient.post('/ai/proxy', {
       provider,
       messages: [
         { role: 'system', content: system },
