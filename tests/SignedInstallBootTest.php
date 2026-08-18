@@ -33,10 +33,11 @@ require_once __DIR__.'/bootstrap.php';
  * per-tenant consent grant. Asserting the tier is the point: it is what makes
  * the boot below legitimate rather than accidental.
  *
- * NO widget assertions here: manifest.json ships no `widgets` block yet (the
- * cards and their resolvers land together in a later task), so there is
- * nothing to prove and a widget assertion would be asserting a feature that
- * does not exist.
+ * WIDGET REGISTRATION — the two-part registration (manifest.json cards +
+ * VbDepartureDebriefServiceProvider::widgets() resolvers) is wired end to end.
+ * The host merges every enabled plugin's resolvers into one registry read via
+ * PluginManager::widgets() (there is no per-slug widgetsFor() accessor); after
+ * enable() this plugin's keys are present in that registry.
  */
 
 use App\Models\Plugin;
@@ -101,6 +102,16 @@ it('installs signed, boots its server code, and serves its session-authed routes
     // would otherwise surface as a puzzling 403 on the request below. Localize it.
     expect(app(PluginLifecycle::class)->enable('vb-departure-debrief'))
         ->not->toBeNull('enable() found no INSTALLED install row to activate');
+
+    // Two-part widget registration is live: enabling the plugin merged its
+    // resolvers into the host widget registry. Its three keys must be present —
+    // a manifest card whose resolver is missing would render then 404.
+    $widgets = app(PluginManager::class)->widgets();
+    expect($widgets)->toHaveKeys([
+        'vb-departure-debrief.openDebriefs',
+        'vb-departure-debrief.overdueDebriefs',
+        'vb-departure-debrief.recentCompletions',
+    ]);
 
     // The payoff: a real HTTP request through the `web` + `session-api` stack
     // reaches a route the booted plugin registered, and answers the canonical

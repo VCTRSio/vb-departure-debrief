@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
 use Vctrs\Plugins\VbDepartureDebrief\Jobs\ChaseOpenDebriefsJob;
 use Vctrs\Plugins\VbDepartureDebrief\Listeners\StaffHubEventListener;
+use Vctrs\Plugins\VbDepartureDebrief\Models\Debrief;
 
 /**
  * Departure Debrief — plugin module contract.
@@ -21,7 +22,7 @@ use Vctrs\Plugins\VbDepartureDebrief\Listeners\StaffHubEventListener;
  *
  * WIDGET CONTRACT: every key returned by widgets() must also appear in
  * manifest.json widgets[], and vice versa. Declare one without the other and
- * the dashboard card renders, then 404s. Widgets land in Task 10.
+ * the dashboard card renders, then 404s. WidgetsTest pins the two sets equal.
  */
 class VbDepartureDebriefServiceProvider implements PluginModule, ProvidesScheduledTasks
 {
@@ -49,9 +50,72 @@ class VbDepartureDebriefServiceProvider implements PluginModule, ProvidesSchedul
         return $this->manifest->nav;
     }
 
+    /**
+     * WIDGET CONTRACT: every key here must also appear in manifest.json
+     * widgets[], and vice versa. Tenant context is resolved AT CALL TIME
+     * inside each resolver, never captured at registration; BelongsToTenant
+     * scopes each query, so there is never a hand-written tenant filter.
+     */
     public function widgets(): array
     {
-        return [];
+        return [
+            'vb-departure-debrief.openDebriefs' => [
+                'vb-departure-debrief.debriefs.read.rooftop',
+                function (): array {
+                    $count = Debrief::query()
+                        ->whereNull('deleted_at')
+                        ->whereIn('status', Debrief::OPEN_STATUSES)
+                        ->count();
+
+                    return [
+                        'type' => 'metric',
+                        'payload' => ['label' => 'Open departure debriefs', 'value' => $count],
+                    ];
+                },
+            ],
+            'vb-departure-debrief.overdueDebriefs' => [
+                'vb-departure-debrief.debriefs.read.rooftop',
+                function (): array {
+                    // Strictly past the last day: a debrief whose last day is
+                    // today is not yet overdue.
+                    $count = Debrief::query()
+                        ->whereNull('deleted_at')
+                        ->whereIn('status', Debrief::OPEN_STATUSES)
+                        ->whereNotNull('last_day')
+                        ->whereDate('last_day', '<', now()->toDateString())
+                        ->count();
+
+                    return [
+                        'type' => 'metric',
+                        'payload' => ['label' => 'Overdue departure debriefs', 'value' => $count],
+                    ];
+                },
+            ],
+            'vb-departure-debrief.recentCompletions' => [
+                'vb-departure-debrief.debriefs.read.rooftop',
+                function (): array {
+                    $rows = Debrief::query()
+                        ->whereNull('deleted_at')
+                        ->where('status', Debrief::STATUS_COMPLETED)
+                        ->orderByDesc('completed_at')
+                        ->limit(5)
+                        ->get()
+                        ->map(fn (Debrief $d): array => [
+                            // The SNAPSHOT is what makes this renderable at
+                            // all — the employee is long gone from the seam.
+                            'label' => $d->employee_name,
+                            'sublabel' => $d->employee_department_name,
+                            'value' => $d->completed_at?->toDateString() ?? '',
+                        ])
+                        ->all();
+
+                    return [
+                        'type' => 'list',
+                        'payload' => ['label' => 'Recently completed debriefs', 'rows' => $rows],
+                    ];
+                },
+            ],
+        ];
     }
 
     /** Abilities are declared in manifest.json, never here. */
