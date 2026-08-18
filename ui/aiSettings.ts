@@ -16,10 +16,12 @@ const PROVIDERS = ['openai', 'anthropic', 'openrouter', 'xai'];
 // hides the affordances rather than surfacing a broken button.
 const AI_OFF: AiSettings = { aiEnabled: false, aiProvider: '' };
 
-// The AI flags live behind the host's plugin-settings surface, which is NOT under
-// the plugin's /api/v1 base — hence a root-based client (empty baseURL) rather
-// than reusing the plugin api client.
-const rootClient = createApiClient('');
+// The AI flags come from the plugin's own read-gated `/config` route, under the
+// /api/v1/vb-departure-debrief base (mirrors entry.tsx). It is gated on
+// debriefs.read.rooftop, so a department_manager who lacks admin.manage — and
+// thus 403s on the host's admin settings surface — can still learn whether the
+// AI affordances should show.
+const client = createApiClient('/api/v1/vb-departure-debrief');
 
 /**
  * Best-effort read of the tenant's AI settings. Never throws: any failure yields
@@ -29,13 +31,15 @@ const rootClient = createApiClient('');
  */
 export async function fetchAiSettings(): Promise<AiSettings> {
   try {
-    const { data } = await rootClient.get('/dashboard/plugins/vb-departure-debrief/settings');
-    const described = data?.data ?? {};
+    // Flat shape under `data`: { aiEnabled, aiProvider } — the canonical
+    // ApiResponse envelope, not the settings-descriptor `.value` shape.
+    const { data } = await client.get('/config');
+    const cfg = data?.data ?? {};
 
     // aiEnabled defaults true in the manifest; only an explicit false disables it.
-    const aiEnabled = described?.aiEnabled?.value !== false;
+    const aiEnabled = cfg?.aiEnabled !== false;
 
-    const rawProvider = String(described?.aiProvider?.value ?? '');
+    const rawProvider = String(cfg?.aiProvider ?? '');
     const aiProvider = PROVIDERS.includes(rawProvider) ? rawProvider : '';
 
     return { aiEnabled: !!aiEnabled, aiProvider };
