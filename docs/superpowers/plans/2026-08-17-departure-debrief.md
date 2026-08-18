@@ -3850,11 +3850,17 @@ Also assert the envelope on one success path: `$response->json('status') === 'su
 Append to `tests/SignedInstallBootTest.php`, inside the existing test:
 
 ```php
-    $widgets = app(PluginManager::class)->widgetsFor('vb-departure-debrief');
-    expect($widgets)->toHaveKey('vb-departure-debrief.openDebriefs');
+    // PluginManager has no per-slug accessor. widgets() merges every enabled
+    // plugin's resolvers into one full-key registry (verified Task 10).
+    $widgets = app(PluginManager::class)->widgets();
+    expect($widgets)->toHaveKeys([
+        'vb-departure-debrief.openDebriefs',
+        'vb-departure-debrief.overdueDebriefs',
+        'vb-departure-debrief.recentCompletions',
+    ]);
 ```
 
-If `PluginManager` exposes a differently-named accessor, follow `vb-gratitude/tests/SignedInstallBootTest.php` exactly.
+The accessor is `PluginManager::widgets()` (there is no per-slug `widgetsFor()` — verified Task 10).
 
 - [ ] **Step 6: Run the FULL suite, prove the firewall, and commit**
 
