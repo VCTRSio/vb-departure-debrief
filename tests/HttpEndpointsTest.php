@@ -132,6 +132,25 @@ it('admits GET /debriefs/{id} with read and refuses it without', function () {
         ->assertStatus(403);
 });
 
+// ── GET /config — debriefs.read.rooftop ─────────────────────────────────────
+
+it('admits GET /config with read (returning the AI flags) and refuses it without', function () {
+    $owner = bootGate();
+
+    $this->actingAs($owner)
+        ->getJson('/api/v1/vb-departure-debrief/config')
+        ->assertOk()
+        ->assertJsonPath('status', 'success')
+        // Manifest defaults with no stored settings: aiEnabled true, provider 'anthropic'.
+        ->assertJsonPath('data.aiEnabled', true)
+        ->assertJsonPath('data.aiProvider', 'anthropic');
+
+    $denied = pluginTestUser('rooftop_owner', ['-'.READ]);
+    $this->actingAs($denied)
+        ->getJson('/api/v1/vb-departure-debrief/config')
+        ->assertStatus(403);
+});
+
 // ── POST /debriefs — debriefs.manage.rooftop ────────────────────────────────
 
 it('admits POST /debriefs with manage and refuses it without', function () {

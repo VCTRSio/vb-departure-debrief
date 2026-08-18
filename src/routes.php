@@ -42,6 +42,19 @@ Route::middleware(['web', 'session-api'])
             ->where('id', $uuidPattern)
             ->name('debriefs.show');
 
+        // Read-gated so a department_manager (holds debriefs.read/manage but NOT
+        // admin.manage) can learn whether the AI affordances should show. The
+        // admin-gated host settings surface 403s for them, silently hiding AI;
+        // this exposes just the two on/off flags behind the READ ability.
+        Route::get('/config', function () {
+            return ApiResponse::success([
+                'aiEnabled' => DebriefSettings::aiEnabled(),
+                'aiProvider' => DebriefSettings::aiProvider(),
+            ]);
+        })
+            ->middleware('can:vb-departure-debrief.debriefs.read.rooftop')
+            ->name('config');
+
         // Its OWN ability — deliberately separate from debriefs.read: this file
         // concentrates the tenant's tribal knowledge plus candid feedback about
         // the employer, so a read-only viewer must NOT be able to download it.
