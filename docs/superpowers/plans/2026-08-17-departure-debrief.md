@@ -3925,7 +3925,10 @@ export async function askAi(
   }
 
   try {
-    const { data } = await apiClient.post('/api/v1/ai/proxy', {
+    const { data } = // Relative path on apiClient's '/api/v1' base -> resolves to
+    // /api/v1/ai/proxy. A leading '/api/v1' here would DOUBLE-prefix to
+    // /api/v1/api/v1/ai/proxy (404). Verified in Task 11.
+    await apiClient.post('/ai/proxy', {
       provider,
       messages: [
         { role: 'system', content: system },
