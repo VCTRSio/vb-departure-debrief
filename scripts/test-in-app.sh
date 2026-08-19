@@ -86,7 +86,14 @@ docker compose exec -T postgres sh -c \
    echo '   '$DB' ready'"
 
 echo ">> running pest ($TARGET) in worktree ($WT)…"
-docker compose run --rm -T \
+# --no-deps is load-bearing: WITHOUT it, `compose run` recreates the shared
+# `postgres` dependency on every invocation. Two plugin harnesses running against
+# this one shared stack (or a disk-cleanup event) then race that recreate into a
+# dangling network endpoint ("endpoint with name … already exists"), which strands
+# postgres in `Created` and takes the whole stack down. The schema restore above
+# uses `compose exec postgres`, so postgres is already guaranteed up — the pest
+# container must connect to it, never recreate it.
+docker compose run --rm -T --no-deps \
   -v "$WT:/var/www/html" \
   -v "$MAIN/vendor:/var/www/html/vendor" \
   -v "$PLUGIN:/plugin-src:ro" \
