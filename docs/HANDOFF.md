@@ -98,6 +98,17 @@ All four legs green.
 local digest tracks the signed one. (The sha printed locally is informational; publish
 CI's, see below.)
 
+### Reviews
+
+Per-task review after every task (spec + quality), plus a **final whole-branch review**
+(opus) over the 58-file code surface. Final verdict: **ready-to-release** — **no Critical
+or Important defects**. Firewall clean, RLS fail-closed on all three tables (USING + WITH
+CHECK), PII gate server-side, no runtime code branches on trust tier. The reviewer
+verified the two seams no per-task review saw end-to-end: the scheduler `perTenant`
+contract (read from `scheduledTasks()`, not the manifest) and the first-ever
+`/api/v1/ai/proxy` call (contract + all failure modes). Three new Minor findings, all
+triaged **defer** (see Owner Decision 4).
+
 ---
 
 ## OWNER DECISIONS NEEDED AT RELEASE
@@ -123,6 +134,42 @@ ledger (`.superpowers/sdd/progress.md`):
   T11-Minor (accept-question response-shape assumption);
   T11b-Minor-1 (vitest mock ignores base-URL arg → pins `/config` path but not base);
   T11b-Minor-2 (`ui/aiSettings.ts` redundant `!!` on a boolean).
+
+  Final-review triage: **all defer for 0.1.0**, none more severe than Minor. Reasoning
+  captured in the SDD ledger — the sharpest are T8 (system feed rows mislabeled
+  `actorType='user'`; one-line fix, low value) and T7 (`json_encode` false → empty file;
+  unreachable because Postgres `text` is valid UTF-8).
+
+### 3. RLS `OWNER TO postgres` — guardrail-#2 deviation
+
+The three migrations carry the full fail-closed recipe (`ENABLE` + `FORCE`, a
+`tenant_isolation` policy with USING **and** WITH CHECK, `bypass_rls` escape,
+`app.tenant_type`/`app.tenant_id` match, `NULLIF(…, '')` deny-all on an unset GUC) — but
+**omit the explicit `ALTER TABLE … OWNER TO postgres`** that guardrail #2 names. This
+matches the shipped sibling `vb-gratitude`. The final reviewer assessed **no isolation
+gap**: `FORCE` applies RLS even to the table owner, and the runtime `app_user` role is
+neither owner nor superuser, so the policy binds it unconditionally — `RlsIsolationTest`
+proves cross-tenant isolation on the `app_user` connection. Adding `OWNER TO postgres` is
+**not** a safe blind fix: it can fail at install if the migration role can't reassign
+ownership (the likely reason the proven sibling omits it). **Owner call:** accept the
+deviation (matches precedent, isolation proven) or require `OWNER TO postgres` as
+defense-in-depth and validate it against the real install role first.
+
+### 4. Product decisions surfaced by the final review (all Minor, all defer)
+
+- **`StaffHubEventListener` re-stamps `terminated_event_at`** to a fresh `now()` on a
+  redelivered terminated event before the idempotent `escalate()` runs. No duplicate task/
+  feed fires (ledger dedups), but the timestamp drifts. Fix: stamp only when null.
+- **`ResponseController::store()` validates `category` against the full category list**, so
+  a crafted POST can add an ad-hoc question under `Candid Feedback` even when
+  `includeCandidFeedback=false`. Unreachable via the UI (offers only seeded categories).
+  Fix: validate against the debrief's own seeded categories.
+- **`DebriefService::answer()` has no open-state guard** — a response on an already-
+  completed/cancelled debrief can be rewritten. Can't revert status; only manage-role users
+  reach it. Product call, not a bug.
+- **Duplicate debriefs per employee are possible by design** (no uniqueness guard on an
+  open `employee_id`); the terminated listener escalates only the most recent. Confirm this
+  is intended.
 
 ---
 
