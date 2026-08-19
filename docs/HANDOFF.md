@@ -118,7 +118,7 @@ triaged **defer** (see Owner Decision 4).
 `SignedInstallBootTest` proves signed install + boot + session-authed routing only at the
 **`signed_first_party`** tier, by pinning `plugins.first_party_key_ids = ['registry-pubkey']`
 so the test artifact is admitted as first-party. A **real** marketplace install signed with
-`angusfox-ed25519-2026` is **`signed_third_party`** and requires a consent grant on
+`vctrs-ed25519-2026` is **`signed_third_party`** and requires a consent grant on
 install — a path this suite does **not** exercise. Confirm the third-party install +
 consent flow in a staging install before/at release; it is unproven here.
 
@@ -140,7 +140,12 @@ ledger (`.superpowers/sdd/progress.md`):
   `actorType='user'`; one-line fix, low value) and T7 (`json_encode` false → empty file;
   unreachable because Postgres `text` is valid UTF-8).
 
-### 3. RLS `OWNER TO postgres` — guardrail-#2 deviation
+### 3. RLS `OWNER TO postgres` — guardrail-#2 deviation ✅ RESOLVED 2026-08-19
+
+> **Closed by the amendment at the foot of this document.** The guarded `OWNER TO postgres`
+> block is now present in all three migrations, so this is no longer an open owner decision.
+> The analysis below is kept because its reasoning — why a *bare* `ALTER` is not a safe
+> blind fix — is exactly why the guarded form was chosen.
 
 The three migrations carry the full fail-closed recipe (`ENABLE` + `FORCE`, a
 `tenant_isolation` policy with USING **and** WITH CHECK, `bypass_rls` escape,
@@ -204,11 +209,11 @@ git push -u origin feat/departure-debrief-v1
 # 2. Merge to main after the final review sign-off
 
 # 3. Set the signing secret. The release workflow reads GitHub Actions secret
-#    PLUGIN_SIGNING_KEY and signs with keyId angusfox-ed25519-2026 (pubkey
-#    Jf8T1JxrKQMZDJhVa5IsbY8GHFPUEHkEdUxaOE6ildw=). The secret must be the base64
+#    PLUGIN_SIGNING_KEY and signs with keyId vctrs-ed25519-2026 (pubkey
+#    xwrZM4oG+MTlm5a2CVi3DEkE3zl1ctsHGA9j5kDuluw=). The secret must be the base64
 #    private key that matches that pubkey — confirm the source file:
 gh secret set PLUGIN_SIGNING_KEY -R VCTRSio/vb-departure-debrief \
-  < ~/Work/VCTRS/.plugin-signing-keys/angusfox-ed25519-2026.privkey.b64
+  < ~/Work/VCTRS/.plugin-signing-keys/vctrs.privkey.b64
 
 # 4. Tag to trigger .github/workflows/release.yml
 git tag v0.1.0 && git push origin v0.1.0
@@ -220,3 +225,44 @@ git tag v0.1.0 && git push origin v0.1.0
 ```
 
 Before step 4, re-verify the third-party install + consent path (Owner Decision 1).
+
+---
+
+## AMENDMENT — 2026-08-19 (post-review, owner-directed)
+
+Two changes were made to this reviewed branch after the final review, on owner
+instruction, in commit `26577f4`. The full gate was re-run afterwards and is green.
+
+**1. Publisher identity → VCTRS.** `author` is now `"VCTRS"` and the signing key is
+`vctrs-ed25519-2026` (pubkey `xwrZM4oG+MTlm5a2CVi3DEkE3zl1ctsHGA9j5kDuluw=`) across
+`manifest.json`, `plugin.spec.json`, `marketplace/manifest.json`,
+`.github/workflows/release.yml` and `scripts/test-in-app.sh`. That key was **already**
+present in `marketplace-repository/trusted-keys.json` as publisher "VCTRS" and the local
+`vctrs.pubkey.b64` matches it byte for byte, so **no keyring change is required**.
+sign→verify was round-tripped against the local private key before the swap (rc=0), and
+verified to reject a foreign pubkey (rc=1).
+
+Any earlier reference in this document to Angus Fox or `angusfox-ed25519-2026` has been
+corrected. The release step that read a key file named
+`angusfox-ed25519-2026.privkey.b64` was **broken** — no such file exists; the real file
+is `vctrs.privkey.b64`. That command would have failed as written.
+
+**2. FORCE-RLS recipe standardized across all three sibling plugins.** All tenant
+migrations in vb-departure-debrief, vb-compliance-export and vb-integration-health now
+carry the identical six elements: `ENABLE` + `FORCE ROW LEVEL SECURITY` + a
+`tenant_isolation` policy with explicit `USING` **and** `WITH CHECK` + a
+`pg_has_role`-guarded `OWNER TO postgres` + the `app_user` grant, with RLS applied
+**before** ownership so a failed owner step degrades to "isolated but not postgres-owned"
+rather than fail-open.
+
+Before this pass the three repos each implemented the guardrail differently — one omitted
+`OWNER TO postgres` entirely, one left `WITH CHECK` implicit (Postgres defaults it to
+the `USING` predicate, so this was never a hole), and one used a **bare**
+`ALTER TABLE … OWNER TO postgres` that raises `must be able to SET ROLE "postgres"`
+(SQLSTATE 42501) and aborts the whole install on a managed host (RDS, Cloud SQL) where the
+migrating role is not a member of `postgres`. None of the three individual reviews could
+see this, because each only looked at its own repo.
+
+**Gate re-run after both changes** — `bash scripts/test-in-app.sh`: **70 passed (457 assertions)**;
+`npm run test`: **13 passed**; `npm run build`: clean; `php tools/plugin-lint.php`: clean.
+Core firewall re-verified EMPTY (`vctrbase-php` and `vctrbase-toolbox` both untouched).
