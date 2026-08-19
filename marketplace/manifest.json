@@ -3,7 +3,7 @@
   "name": "Departure Debrief",
   "version": "0.1.0",
   "description": "A structured, AI-assisted exit interview that captures a departing employee's tribal knowledge before they leave.",
-  "author": "Angus Fox",
+  "author": "VCTRS",
   "category": "hr",
   "visibility": "marketplace",
   "engines": { "vctrbase": "^1.0.0" },
@@ -16,6 +16,6 @@
     "url": "https://github.com/VCTRSio/vb-departure-debrief/releases/download/v0.1.0/vb-departure-debrief-0.1.0.zip",
     "digest": "REPLACE-WITH-VALUE-PRINTED-BY-RELEASE-CI",
     "signature": "REPLACE-WITH-VALUE-PRINTED-BY-RELEASE-CI",
-    "keyId": "angusfox-ed25519-2026"
+    "keyId": "vctrs-ed25519-2026"
   }
 }

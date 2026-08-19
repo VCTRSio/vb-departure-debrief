@@ -59,6 +59,30 @@ return new class extends Migration
         DB::unprepared("DROP POLICY IF EXISTS {$t}_tenant_isolation ON public.{$t};");
         DB::unprepared("CREATE POLICY {$t}_tenant_isolation ON public.{$t} USING ({$predicate}) WITH CHECK ({$predicate});");
         DB::unprepared("ALTER TABLE public.{$t} FORCE ROW LEVEL SECURITY;");
+
+        // Reassert `OWNER TO postgres`. Core's baseline schema gives every tenant
+        // table this line so the runtime role (app_user) can never drop the policy
+        // or clear the FORCE flag on a table it owns. On the standard substrate
+        // migrations already run as `postgres`, so this is a no-op reassertion.
+        //
+        // Guarded, because Postgres requires the current role to be a MEMBER of the
+        // target role to reassign ownership; mere existence is not enough. On a
+        // managed host (RDS, Cloud SQL) `postgres` usually EXISTS but the master
+        // user is not a member, so a bare ALTER raises `must be able to SET ROLE
+        // "postgres"` (42501) and would abort the whole install. RLS is applied
+        // FIRST above, so degrading to "isolated but not postgres-owned" is
+        // strictly better than aborting.
+        DB::unprepared(<<<SQL
+            DO \$\$ BEGIN
+              IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'postgres') THEN
+                IF pg_has_role(current_user, 'postgres', 'MEMBER') THEN
+                  EXECUTE 'ALTER TABLE public.{$t} OWNER TO postgres';
+                END IF;
+              END IF;
+            EXCEPTION WHEN insufficient_privilege OR undefined_object THEN
+              NULL;
+            END \$\$;
+        SQL);
         DB::unprepared(<<<SQL
             DO \$\$ BEGIN
               IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_user') THEN

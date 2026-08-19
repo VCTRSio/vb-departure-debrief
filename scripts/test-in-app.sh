@@ -18,9 +18,9 @@
 #   3. Sync this plugin's tests/ into the worktree at tests/Feature/Plugins/VbDepartureDebrief/
 #      — a path Pest already scans, so the tests inherit the app's TestCase +
 #      DatabaseTransactions + the worktree Pest.php beforeEach hooks.
-#   4. Mount the plugin read-only at /plugin-src and pass the Angus Fox signing key
+#   4. Mount the plugin read-only at /plugin-src and pass the VCTRS signing key
 #      via env (PLUGIN_PRIV / PLUGIN_PUB) so the signed-install boot test can sign a
-#      real ZIP with this plugin's own publisher key (keyId angusfox-ed25519-2026).
+#      real ZIP with this plugin's own publisher key (keyId vctrs-ed25519-2026).
 #   5. Run Pest against the synced test path (or an optional override arg).
 #
 # Usage:
@@ -31,7 +31,7 @@
 # Env overrides:
 #   MAIN   app repo (has the running docker compose stack)   default: ../../vctrbase-php
 #   WT     throwaway app worktree to mount                    default: ../../vctrbase-php-vb-departure-debrief-test
-#   KEYDIR dir holding angusfox.privkey.b64 / angusfox.pubkey.b64
+#   KEYDIR dir holding vctrs.privkey.b64 / vctrs.pubkey.b64
 #   DB     private test database name                         default: vctrs_test_vb_departure_debrief
 set -euo pipefail
 
@@ -46,8 +46,8 @@ TARGET="${1:-tests/Feature/Plugins/VbDepartureDebrief}"
 shift || true
 EXTRA_ARGS="$*"
 
-PRIV="$(cat "$KEYDIR/angusfox.privkey.b64")"
-PUB="$(cat "$KEYDIR/angusfox.pubkey.b64")"
+PRIV="$(cat "$KEYDIR/vctrs.privkey.b64")"
+PUB="$(cat "$KEYDIR/vctrs.pubkey.b64")"
 
 # ── Create the throwaway worktree if missing (pinned, NOT floating HEAD) ────────
 # Pinned to f7ad1f7 so a core commit landing mid-development cannot change what

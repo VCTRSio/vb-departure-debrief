@@ -4,7 +4,7 @@
   "name": "Departure Debrief",
   "version": "0.1.0",
   "description": "A structured, AI-assisted exit interview that captures a departing employee's tribal knowledge before they leave. HR opens the debrief while the employee is still active; a termination event escalates any unfinished debrief.",
-  "author": "Angus Fox",
+  "author": "VCTRS",
   "visibility": "marketplace",
   "status": "draft",
   "enabledByDefault": false,

@@ -6,12 +6,12 @@
   "navLabel": "Departure Debrief",
   "navIcon": "doorOpen",
   "description": "A structured, AI-assisted exit interview that captures a departing employee's tribal knowledge before they leave. HR opens the debrief while the employee is still active; a termination event escalates any unfinished debrief.",
-  "author": "Angus Fox",
+  "author": "VCTRS",
   "category": "hr",
   "visibility": "marketplace",
   "publisher": {
     "org": "VCTRSio",
-    "keyId": "angusfox-ed25519-2026"
+    "keyId": "vctrs-ed25519-2026"
   },
   "permissions": [
     {

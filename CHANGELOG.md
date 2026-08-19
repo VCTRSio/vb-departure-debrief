@@ -36,5 +36,5 @@ before an employee departs.
 - Four abilities: `debriefs.read`, `debriefs.manage`, `debriefs.export`, `admin.manage`.
 
 ### Trust
-- Signed with the Ed25519 key `angusfox-ed25519-2026`; ships a provider, so installs
+- Signed with the Ed25519 key `vctrs-ed25519-2026`; ships a provider, so installs
   require a trusted marketplace signature.

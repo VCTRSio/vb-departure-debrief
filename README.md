@@ -28,7 +28,7 @@ PSR-4 at runtime and `tests/bootstrap.php` provides it at test time.
   `tenant_id`.
 - **Trust** — ships a `provider`, so the artifact must be signed by a trusted marketplace
   key to install. Release artifacts are signed with the Ed25519 key
-  `angusfox-ed25519-2026`.
+  `vctrs-ed25519-2026`.
 
 ## Cross-plugin seams consumed
 
