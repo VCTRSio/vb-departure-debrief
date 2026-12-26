@@ -80,12 +80,8 @@ php tools/plugin-lint.php # RLS + import-boundary gate
 bash scripts/test-in-app.sh
 ```
 
-`scripts/test-in-app.sh` runs the Pest suite inside the app container against a throwaway
-`vctrbase-php` worktree pinned to core `f7ad1f7`, using a private test database. It mounts
-this repo read-only at `/plugin-src`. The pest step runs `docker compose run … --no-deps`
-so it connects to the already-running shared `postgres` rather than recreating it —
-without that flag, concurrent harness runs against the shared stack race into a dangling
-network endpoint that downs postgres.
+`scripts/test-in-app.sh` runs the Pest suite inside the app container against the core checkout
+at `../../vctrbase-php`, or `$CORE`, with its own test database.
 
 ## Publishing
 
